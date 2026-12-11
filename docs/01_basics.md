@@ -231,6 +231,8 @@ class MockService : public IService {
 
 ### A-2: テンプレート ＋ DI
 
+A-1 の `virtual` 呼び出しコストを避けたい場合のアプローチです。
+
 #### 概要
 
 - **仕組み**: 依存先の型をテンプレート引数（`ServiceT`）で受け取り、コンパイル時に具象型またはモック型へ解決します。テスト時は基底クラスを継承しないモッククラスを渡します。
@@ -243,7 +245,10 @@ class MockService : public IService {
 
 ##### 1. プロダクションコード
 
+ここでは、関数テンプレート `ExecuteFast` と、そこに渡して使う具象クラス `FastServiceImpl` の 2 つを扱います。A-1 のような抽象基底クラスは存在しません。
+
 - `ExecuteFast`: `Compute(int)` メソッドを持つ任意の型 `ServiceT` の参照を受け取り、`service.Compute(x)` の結果を 2 倍にして返す関数テンプレートです。
+- `ExecuteFast`: 型パラメータ `ServiceT` の参照を受け取り、`service.Compute(x)` の結果を 2 倍にして返す関数テンプレートです。`ServiceT` には `Compute(int)` メソッドを持つ任意の型を指定できます。
 
   ```cpp
   // include/fast_client.h
@@ -253,7 +258,7 @@ class MockService : public IService {
   }
   ```
 
-- `FastServiceImpl`: プロダクション実行時に `ExecuteFast` へ渡す具象クラス（非仮想関数）です。コンストラクタで受け取った `factor_` を入力に加算して返します。
+- `FastServiceImpl`: コンストラクタで `factor_` を受け取って保持するクラスです。`FastServiceImpl.Compute(int input)` は、受け取った `input` に `factor_` を加算して返します（`virtual` を使わない通常のメンバ関数として定義します）。
 
   ```cpp
   // include/fast_client.h
@@ -267,9 +272,18 @@ class MockService : public IService {
   };
   ```
 
+  > [!NOTE] プロダクションで使用する例
+  >
+  > ```cpp
+  > FastServiceImpl service(10);
+  > int result = ExecuteFast(service, 5);  // (5 + 10) * 2 = 30
+  > ```
+
 ##### 2. モックの作成
 
-テンプレート引数 `ServiceT` には `Compute(int)` を持つ型であれば何でも渡せるため、基底クラスを継承しないモッククラス `MockFastService` を定義します。継承しないため `MOCK_METHOD` に `(override)` は付けません。
+`ExecuteFast` を単体テストするとき、先ほどの `FastServiceImpl` の代わりとなるモッククラス `MockFastService` を作成します。
+
+A-1 と異なり共通の基底クラスが存在しないため、`MockFastService` は**どのクラスも継承しません**。テンプレート引数 `ServiceT` は「同じシグネチャの `Compute(int)` を持っていること」だけをコンパイル時に要求するため、継承なしでそのまま差し替えられます。継承しないため、`MOCK_METHOD` の第 4 引数 `(override)` も不要です。
 
 ```cpp
 // tests/test_a2_template_di.cpp
@@ -281,7 +295,7 @@ class MockFastService {
 
 ##### 3. テストコード
 
-`ExecuteFast()` に `MockFastService` をそのまま渡します（テンプレート型引数は自動的に `MockFastService` と推論されます）。`Compute(5)` が `15` を返したとき、2 倍の `30` が返ることを検証します。
+プロダクションで渡していた `FastServiceImpl` の代わりに `MockFastService` を渡します。`ExecuteFast(mock_service, 5)` と呼ぶだけでテンプレート型引数は自動的に `MockFastService` と推論されます（`ExecuteFast<MockFastService>(...)` と明示する必要はありません）。
 
 ```cpp
 // tests/test_a2_template_di.cpp
@@ -293,6 +307,27 @@ TEST(DesignA2TemplateDI, DoublesComputedValueWithoutVirtualOverhead) {
     EXPECT_EQ(ExecuteFast(mock_service, 5), 30);
 }
 ```
+
+> [!NOTE] 参考: クラステンプレートに DI する場合
+>
+> 関数ではなくクラスへテンプレート DI する場合は、クラステンプレートの型引数で依存先を受け取ります。テスト時は `Client<MockFastService>` のように型引数を指定してインスタンス化します。
+>
+> ```cpp
+> template <typename ServiceT>
+> class FastClient {
+>  public:
+>     explicit FastClient(ServiceT& service) : service_(service) {}
+>     int Execute(int x) { return service_.Compute(x) * 2; }
+>  private:
+>     ServiceT& service_;
+> };
+> ```
+>
+> ```cpp
+> // テスト側
+> MockFastService mock_service;
+> FastClient<MockFastService> client(mock_service);
+> ```
 
 ---
 

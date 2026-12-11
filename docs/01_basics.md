@@ -111,6 +111,22 @@ TEST(SuiteName, TestName) {
   }
   ```
 
+  > [!NOTE] プロダクションで実際に継承して使用する例
+  >
+  > ```cpp
+  > class RealService : public IService {
+  >  public:
+  >     void Init() override { /* 初期化処理 */ }
+  >     int Compute(int input) override { return input * 2; }
+  > };
+  > ```
+  >
+  > ```cpp
+  > RealService service;
+  > ServiceClient client(service);
+  > int result = client.RunBasic(7);  // Init() のあと Compute(7) が呼ばれる
+  > ```
+
 - `ComputeWithOffset`: 引数で `IService` の参照を受け取り、`service.Compute(x)` の結果に `offset` を加算して返す自由関数です。
 
   ```cpp
@@ -122,8 +138,9 @@ TEST(SuiteName, TestName) {
 
 ##### 2. モックの作成
 
-`ServiceClient` や `ComputeWithOffset` を単体テストするとき、`IService` の実物（外部通信やハードウェア処理など）を動かさずにテストするため、`IService` を継承したモッククラス `MockService` を作成します。  
-テスト中に呼び出される `Init()` と `Compute()` を `MOCK_METHOD` で定義します。
+`ServiceClient` や `ComputeWithOffset` を単体テストするとき、先ほどの `RealService` のような実物（外部通信やハードウェア処理など）を動かさずにテストする必要があります。
+そのために、`RealService` の代わりとなるモッククラス `MockService` を作成します。  
+`RealService` と同じく `IService` を継承し、テスト中に呼び出される `Init()` と `Compute()` を `MOCK_METHOD` で定義します。
 
 ```cpp
 // tests/mocks/mock_service.h
@@ -136,7 +153,7 @@ class MockService : public IService {
 
 ##### 3. テストコード
 
-`ServiceClient` と `ComputeWithOffset` に `MockService` を渡し、期待通りにメソッドが呼ばれることと戻り値が正しいことを検証します。
+プロダクションで渡していた `RealService` の代わりに `MockService` を渡し、期待通りにメソッドが呼ばれることと戻り値が正しいことを検証します。
 
 - `ServiceClient::RunBasic()` のテスト: 2 回呼び出しても `Init()` が 1 回だけ呼ばれること（`.Times(1)`）、引数 `7` で `42`・引数 `8` で `48` が返ることを確認します。
 

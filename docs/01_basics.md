@@ -335,6 +335,8 @@ TEST(DesignA2TemplateDI, DoublesComputedValueWithoutVirtualOverhead) {
 
 ### A-3: 薄いラッパークラス化
 
+変更不可の既存 C グローバル関数（HAL や OS API など）を、A-1 と同じ仮想関数 ＋ DI の形へ持ち込むアプローチです。
+
 #### 概要
 
 - **仕組み**: 変更不可の既存 C グローバル関数を 1 行呼ぶだけの基底クラス（`ILegacyApi`）とプロダクション実装（`RealLegacyApi`）を挟み、利用側は A-1 と同じく DI で受け取ります。`RealLegacyApi` 自体はロジックを持たない 1 行委譲のため単体テスト対象外とし、利用側をモックでテストします。
@@ -346,6 +348,8 @@ TEST(DesignA2TemplateDI, DoublesComputedValueWithoutVirtualOverhead) {
 #### 実装例
 
 ##### 1. プロダクションコード
+
+ここでは、変更不可の既存 C 関数 `legacy_read_value`、それを包む `ILegacyApi`・`RealLegacyApi`、および利用側の `LegacyClient` の 4 つを扱います。
 
 - `legacy_read_value`: 変更不可の既存 C グローバル関数です。
 
@@ -375,7 +379,7 @@ TEST(DesignA2TemplateDI, DoublesComputedValueWithoutVirtualOverhead) {
   };
   ```
 
-- `LegacyClient`: コンストラクタで `ILegacyApi` の参照とスケール係数 `scale_` を受け取ります。`GetScaledValue(int channel)` は `api_.ReadValue(channel)` の結果に `scale_` を掛けて返します。
+- `LegacyClient`: コンストラクタで `ILegacyApi` の参照とスケール係数 `scale_` を受け取って保持します。`LegacyClient.GetScaledValue(int channel)` は、`api_.ReadValue(channel)` の結果に `scale_` を掛けて返します。
 
   ```cpp
   // include/legacy_wrapper.h（抜粋）
@@ -399,9 +403,18 @@ TEST(DesignA2TemplateDI, DoublesComputedValueWithoutVirtualOverhead) {
   }
   ```
 
+  > [!NOTE] プロダクションで使用する例
+  >
+  > ```cpp
+  > RealLegacyApi api;
+  > LegacyClient client(api, 2);
+  > int result = client.GetScaledValue(3);  // legacy_read_value(3) の結果を 2 倍して返す
+  > ```
+
 ##### 2. モックの作成
 
-`ILegacyApi` を継承し、`ReadValue()` を `MOCK_METHOD` でモック化した `MockLegacyApi` を用意します。
+`LegacyClient` を単体テストするとき、先ほどの `RealLegacyApi`（内部で実物の C 関数を呼ぶ）の代わりとなるモッククラス `MockLegacyApi` を作成します。  
+`RealLegacyApi` と同じく `ILegacyApi` を継承し、`ReadValue()` を `MOCK_METHOD` で定義します（`RealLegacyApi` 自体は C 関数を 1 行呼ぶだけでロジックを持たないため、単体テスト対象外とします）。
 
 ```cpp
 // tests/mocks/mock_legacy_api.h
@@ -413,7 +426,7 @@ class MockLegacyApi : public ILegacyApi {
 
 ##### 3. テストコード
 
-`LegacyClient` に `MockLegacyApi` と `scale_ = 2` を渡します。`ReadValue(3)` が `50` を返すよう設定し、`GetScaledValue(3)` が `50 * 2 = 100` を返すことを検証します。
+プロダクションで渡していた `RealLegacyApi` の代わりに `MockLegacyApi` を `LegacyClient` へ渡します。`ReadValue(3)` が `50` を返すよう設定し、`GetScaledValue(3)` が `50 * 2 = 100` を返すことを検証します。
 
 ```cpp
 // tests/test_a3_thin_wrapper.cpp

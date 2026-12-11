@@ -172,6 +172,38 @@ class MockService : public IService {
   }
   ```
 
+  - ```cpp
+    EXPECT_CALL(mock_service, Init()).Times(1);
+    ```
+
+    `mock_service.Init()` がちょうど 1 回だけ呼び出されることを期待値として設定します。
+
+    このテストでは後続で `client.RunBasic()` を 2 回呼び出しますが、`Init()` が 0 回だったり 2 回呼ばれたりした場合はテスト失敗となります。
+
+  - ```cpp
+    EXPECT_CALL(mock_service, Compute(7)).WillOnce(Return(42));
+    ```
+
+    `mock_service.Compute()` が引数 `7` で 1 回だけ呼び出されることを期待値として設定し、そのときの戻り値を `42` と定義します（`.WillOnce(...)` を 1 つ指定しているため、暗黙的に `.Times(1)` として扱われます）。
+
+    期待する値 `7` と異なる引数で呼ばれた場合や、呼び出されなかった場合もテスト失敗となります。次の行の `Compute(8)` も同様です。
+
+  - ```cpp
+    EXPECT_EQ(client.RunBasic(7), 42);
+    EXPECT_EQ(client.RunBasic(8), 48);
+    ```
+
+    テスト対象を実際に実行し、`RunBasic()` が `Compute()` の戻り値（`42`・`48`）を返していることを検証します。  
+    その後、`TEST` 関数を抜けて `mock_service` が破棄されるタイミングで、登録したすべての `EXPECT_CALL`（回数・引数）が満たされたかが自動で検証されます。
+
+    > [!NOTE]
+    > 複数の`EXPECT_CALL`の定義に順番は関係ありません。次のテストでも同じ結果になります。
+    >
+    > ```cpp
+    > EXPECT_EQ(client.RunBasic(8), 48);
+    > EXPECT_EQ(client.RunBasic(7), 42);
+    > ```
+
 - `ComputeWithOffset()` のテスト: 自由関数に `MockService` を直接渡し、`Compute(7)` が `42` を返したときに `+ 3` されて `45` になることを確認します。
 
   ```cpp
@@ -184,6 +216,16 @@ class MockService : public IService {
       EXPECT_EQ(ComputeWithOffset(mock_service, 7, 3), 45);
   }
   ```
+
+> [!NOTE] なぜ手書きの偽クラス（C++）ではなく gmock を使うのか？
+>
+> 単純に固定値を返すだけであれば、`IService` を継承した偽クラスを普通に C++ で手書きしてもテストできます。しかし、テストが増えるにつれて手書きには次の負担が出てきます。
+>
+> - **呼び出し検証の実装コスト**: 「`Init()` がちょうど 1 回呼ばれたか」「`Compute()` に期待通りの引数が渡されたか」を検証するには、`call_count_` や `last_arg_` のような記録用メンバ変数をメソッドごとに自前で書く必要があります。
+> - **ケースごとの挙動切り替え**: 「1 回目は失敗・2 回目は成功」「特定の引数だけ別値を返す」といった異常系・境界値テストが増えるたびに、偽クラスを量産するか、切り替え用フラグだらけの巨大なクラスになりがちです。
+> - **失敗時の原因特定**: gmock は期待値と実際の呼び出し（引数・回数）の差分を自動で出力するため、テスト失敗時のデバッグが容易です。
+>
+> gmock を使えば、偽クラスの定義は `MOCK_METHOD` の 1 行だけで済み、戻り値や呼び出し検証を各テスト関数内に `EXPECT_CALL` で簡潔に書けます。
 
 ---
 

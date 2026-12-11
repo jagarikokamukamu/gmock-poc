@@ -1,13 +1,13 @@
 # 基本編: 依存の差し替え方式（A-1〜A-4）とテスト記述テクニック（B-1〜B-3）
 
-gmock の基本パターンを、**「A. 依存の差し替え方式（設計の選択）」** と **「B. テスト記述テクニック（gmock の機能）」** に分離してまとめる。  
-各パターンは **「概要（仕組み・トレードオフ）」** と **「実装例（プロダクションコード・モック・テストコード）」** の統一構成で記載する。
+gmock の基本パターンを、**「A. 依存の差し替え方式（設計の選択）」** と **「B. テスト記述テクニック（gmock の機能）」** に分離してまとめています。  
+各パターンは **「概要（仕組み・トレードオフ）」** と **「実装例（プロダクションコード → モックの作成 → テストコード）」** の順で解説します。
 
 ---
 
 ## はじめに: gmock テストの基本構造
 
-どのパターンでも、テストコードの基本構造は共通している。
+どのパターンでも、モックの定義とテスト関数の基本構造は共通しています。
 
 ### モッククラスの定義 (`MOCK_METHOD`)
 
@@ -17,12 +17,12 @@ class MockService : public IService {
     // MOCK_METHOD(戻り値型, 関数名, (引数リスト), (修飾子...));
     MOCK_METHOD(void, Init, (), (override));
     MOCK_METHOD(int, Compute, (int input), (override));
-    // const メソッドの場合は (const, override) と書く
+    // const メソッドの場合は (const, override) と書きます
 };
 ```
 
-- 基底クラスを継承しない場合（A-2 など）は第 4 引数 `(override)` を省略する。
-- 戻り値型や引数型にカンマを含む場合（例: `std::pair<int, int>`）は括弧で囲む（`MOCK_METHOD((std::pair<int, int>), Foo, (), (override))`）。
+- 基底クラスを継承しない場合（A-2 など）は第 4 引数 `(override)` を省略します。
+- 戻り値型や引数型にカンマを含む場合（例: `std::pair<int, int>`）は括弧で囲みます（`MOCK_METHOD((std::pair<int, int>), Foo, (), (override))`）。
 
 ### テスト関数の 3 ステップ
 
@@ -40,12 +40,12 @@ TEST(SuiteName, TestName) {
     // 3. テスト対象を実行し、戻り値や状態を検証する
     EXPECT_EQ(client.RunBasic(7), 42);
 
-    // ※ EXPECT_CALL の条件（回数・引数）は、mock_service のデストラクタ実行時に自動検証される
+    // ※ EXPECT_CALL の条件（回数・引数）は、mock_service のデストラクタ実行時に自動検証されます
 }
 ```
 
-- `EXPECT_CALL` は**必ずテスト対象を呼び出す前**に書く。
-- `.WillOnce(...)` を書いた場合、`.Times(...)` は省略できる（`.WillOnce` の個数が暗黙の期待回数になる）。
+- `EXPECT_CALL` は**必ずテスト対象を呼び出す前**に書きます。
+- `.WillOnce(...)` を書いた場合、`.Times(...)` は省略できます（`.WillOnce` の個数が暗黙の期待回数になります）。
 
 ---
 
@@ -53,44 +53,77 @@ TEST(SuiteName, TestName) {
 
 ### A-1: 仮想関数 ＋ DI
 
+まず、もっとも基本的な使い方について解説します。
+
 #### 概要
 
-- **仕組み**: 依存先を純粋仮想関数のインターフェース（基底クラス）として定義し、利用側へコンストラクタまたは関数引数で注入（DI）する。テスト時は基底クラスを継承したヘッダオンリーモックを差し込む。
+- **仕組み**: 依存先を純粋仮想関数の抽象基底クラスとして定義し、利用側へコンストラクタまたは関数引数で渡します（DI）。テスト時はその基底クラスを継承したヘッダオンリーモックを差し込みます。
 - **使いどころ**: 新規に作成する C++ コードの基本形。
 - **メリット**: テスト容易性が高い。ヘッダオンリーモックで完結するため Makefile の変更が不要。具象実装を `.cpp` に隠蔽できる。
-- **トレードオフ**: インターフェースクラスが増える。`virtual` 呼び出しコストと vtable が発生する。
+- **トレードオフ**: 基底クラスが増える。`virtual` 呼び出しコストと vtable が発生する。
 - **対応コード**: [service_interface.h](../include/service_interface.h), [service_client.h](../include/service_client.h), [mock_service.h](../tests/mocks/mock_service.h), [test_a1_virtual_di.cpp](../tests/test_a1_virtual_di.cpp)
 
 #### 実装例
 
-プロダクションコード（インターフェースとテスト対象）:  
-`ServiceClient::RunBasic()` は初回のみ `Init()` を呼んで `Compute()` の結果を返す。`ComputeWithOffset()` は `Compute()` の結果に `offset` を加算して返す。
+##### 1. プロダクションコード
 
-```cpp
-// include/service_interface.h
-class IService {
- public:
-    virtual ~IService() = default;  // 仮想デストラクタは必須
-    virtual void Init() = 0;
-    virtual int Compute(int input) = 0;
-};
+ここでは、処理の枠組みだけを定めた抽象基底クラス `IService` と、それを利用するクラス `ServiceClient`・自由関数 `ComputeWithOffset` の 3 つを扱います。
 
-// src/service_client.cpp
-int ServiceClient::RunBasic(int x) {
-    if (!initialized_) {
-        service_.Init();
-        initialized_ = true;
-    }
-    return service_.Compute(x);
-}
+- `IService`: 初期化を行う `Init()` と、数値を受け取って計算結果を返す `Compute(int)` の 2 つを純粋仮想関数として持つ基底クラスです。具体的な処理は継承先のクラスが実装します。
 
-int ComputeWithOffset(IService& service, int x, int offset) {
-    return service.Compute(x) + offset;
-}
-```
+  ```cpp
+  // include/service_interface.h
+  class IService {
+  public:
+      virtual ~IService() = default;  // 基底クラスポインタ経由での破棄に備え、仮想デストラクタを定義する
+      virtual void Init() = 0;
+      virtual int Compute(int input) = 0;
+  };
+  ```
 
-モック定義（ヘッダオンリー）:  
-`IService` を継承し、テスト対象から呼ばれる `Init()` と `Compute()` を `MOCK_METHOD` でモック化する。
+- `ServiceClient`: コンストラクタで `IService` の参照を受け取ってメンバ変数 `service_` に保持します。`RunBasic(int x)` は、初回呼び出し時だけ `service_.Init()` を実行し、その後 `service_.Compute(x)` の結果を返します（2 回目以降は `initialized_` が `true` になっているため `Init()` を呼びません）。
+
+  ```cpp
+  // include/service_client.h（抜粋）
+  class ServiceClient {
+   public:
+      explicit ServiceClient(IService& service, int fallback = -1);
+      int RunBasic(int x);
+  
+   private:
+      IService& service_;
+      int fallback_;
+      bool initialized_;
+  };
+  ```
+
+  ```cpp
+  // src/service_client.cpp
+  ServiceClient::ServiceClient(IService& service, int fallback)
+      : service_(service), fallback_(fallback), initialized_(false) {}
+  
+  int ServiceClient::RunBasic(int x) {
+      if (!initialized_) {
+          service_.Init();
+          initialized_ = true;
+      }
+      return service_.Compute(x);
+  }
+  ```
+
+- `ComputeWithOffset`: 引数で `IService` の参照を受け取り、`service.Compute(x)` の結果に `offset` を加算して返す自由関数です。
+
+  ```cpp
+  // src/service_client.cpp
+  int ComputeWithOffset(IService& service, int x, int offset) {
+      return service.Compute(x) + offset;
+  }
+  ```
+
+##### 2. モックの作成
+
+`ServiceClient` や `ComputeWithOffset` を単体テストするとき、`IService` の実物（外部通信やハードウェア処理など）を動かさずにテストするため、`IService` を継承したモッククラス `MockService` を作成します。  
+テスト中に呼び出される `Init()` と `Compute()` を `MOCK_METHOD` で定義します。
 
 ```cpp
 // tests/mocks/mock_service.h
@@ -101,33 +134,39 @@ class MockService : public IService {
 };
 ```
 
-テストコード:
+##### 3. テストコード
 
-```cpp
-// tests/test_a1_virtual_di.cpp
-// クラス (ServiceClient) のテスト
-TEST(DesignA1VirtualDI, InitializesOnceAndComputesValues) {
-    MockService mock_service;
-    ServiceClient client(mock_service);
+`ServiceClient` と `ComputeWithOffset` に `MockService` を渡し、期待通りにメソッドが呼ばれることと戻り値が正しいことを検証します。
 
-    // 2 回 RunBasic() を呼んでも Init() は 1 回しか呼ばれないことを検証
-    EXPECT_CALL(mock_service, Init()).Times(1);
-    EXPECT_CALL(mock_service, Compute(7)).WillOnce(Return(42));
-    EXPECT_CALL(mock_service, Compute(8)).WillOnce(Return(48));
+- `ServiceClient::RunBasic()` のテスト: 2 回呼び出しても `Init()` が 1 回だけ呼ばれること（`.Times(1)`）、引数 `7` で `42`・引数 `8` で `48` が返ることを確認します。
 
-    EXPECT_EQ(client.RunBasic(7), 42);
-    EXPECT_EQ(client.RunBasic(8), 48);
-}
+  ```cpp
+  // tests/test_a1_virtual_di.cpp
+  TEST(DesignA1VirtualDI, InitializesOnceAndComputesValues) {
+      MockService mock_service;
+      ServiceClient client(mock_service);
 
-// 自由関数 (ComputeWithOffset) のテスト
-TEST(DesignA1VirtualDI, FreeFunctionAcceptsInterfaceByReference) {
-    MockService mock_service;
+      EXPECT_CALL(mock_service, Init()).Times(1);
+      EXPECT_CALL(mock_service, Compute(7)).WillOnce(Return(42));
+      EXPECT_CALL(mock_service, Compute(8)).WillOnce(Return(48));
 
-    EXPECT_CALL(mock_service, Compute(7)).WillOnce(Return(42));
+      EXPECT_EQ(client.RunBasic(7), 42);
+      EXPECT_EQ(client.RunBasic(8), 48);
+  }
+  ```
 
-    EXPECT_EQ(ComputeWithOffset(mock_service, 7, 3), 45);
-}
-```
+- `ComputeWithOffset()` のテスト: 自由関数に `MockService` を直接渡し、`Compute(7)` が `42` を返したときに `+ 3` されて `45` になることを確認します。
+
+  ```cpp
+  // tests/test_a1_virtual_di.cpp
+  TEST(DesignA1VirtualDI, FreeFunctionAcceptsInterfaceByReference) {
+      MockService mock_service;
+
+      EXPECT_CALL(mock_service, Compute(7)).WillOnce(Return(42));
+
+      EXPECT_EQ(ComputeWithOffset(mock_service, 7, 3), 45);
+  }
+  ```
 
 ---
 
@@ -135,7 +174,7 @@ TEST(DesignA1VirtualDI, FreeFunctionAcceptsInterfaceByReference) {
 
 #### 概要
 
-- **仕組み**: 依存先の型をテンプレート引数（`ServiceT`）で受け取り、コンパイル時に具象型またはモック型へ解決する。テスト時は基底クラスを継承しないモッククラスを渡す。
+- **仕組み**: 依存先の型をテンプレート引数（`ServiceT`）で受け取り、コンパイル時に具象型またはモック型へ解決します。テスト時は基底クラスを継承しないモッククラスを渡します。
 - **使いどころ**: 割り込み近傍や高頻度ループなど、`virtual` 呼び出しのオーバーヘッドを避けたい箇所。
 - **メリット**: 実行時コストゼロ（インライン展開可能）。基底クラスの継承が不要。Makefile の変更が不要。
 - **トレードオフ**: 実装をヘッダに書く必要があり、コンパイル時間・コードサイズが増えやすい。テンプレート由来のコンパイルエラーが読みにくくなる。
@@ -143,34 +182,55 @@ TEST(DesignA1VirtualDI, FreeFunctionAcceptsInterfaceByReference) {
 
 #### 実装例
 
-プロダクションコード（テスト対象）:  
-`Compute(int)` を持つ任意の型 `ServiceT` を受け取り、結果を 2 倍して返す。
+##### 1. プロダクションコード
 
-```cpp
-// include/fast_client.h
-template <typename ServiceT>
-int ExecuteFast(ServiceT& service, int x) {
-    return service.Compute(x) * 2;
-}
-```
+- `ExecuteFast`: `Compute(int)` メソッドを持つ任意の型 `ServiceT` の参照を受け取り、`service.Compute(x)` の結果を 2 倍にして返す関数テンプレートです。
 
-モック定義とテストコード:  
-基底クラスを継承しないモッククラス `MockFastService` で `Compute()` を定義し、関数テンプレート `ExecuteFast()` の引数に直接渡す。
+  ```cpp
+  // include/fast_client.h
+  template <typename ServiceT>
+  int ExecuteFast(ServiceT& service, int x) {
+      return service.Compute(x) * 2;
+  }
+  ```
+
+- `FastServiceImpl`: プロダクション実行時に `ExecuteFast` へ渡す具象クラス（非仮想関数）です。コンストラクタで受け取った `factor_` を入力に加算して返します。
+
+  ```cpp
+  // include/fast_client.h
+  class FastServiceImpl {
+   public:
+      explicit FastServiceImpl(int factor = 10) : factor_(factor) {}
+      int Compute(int input) const { return input + factor_; }
+
+   private:
+      int factor_;
+  };
+  ```
+
+##### 2. モックの作成
+
+テンプレート引数 `ServiceT` には `Compute(int)` を持つ型であれば何でも渡せるため、基底クラスを継承しないモッククラス `MockFastService` を定義します。継承しないため `MOCK_METHOD` に `(override)` は付けません。
 
 ```cpp
 // tests/test_a2_template_di.cpp
-// 継承なしモック: 基底クラスがないため (override) は付けない
 class MockFastService {
  public:
     MOCK_METHOD(int, Compute, (int input));
 };
+```
 
+##### 3. テストコード
+
+`ExecuteFast()` に `MockFastService` をそのまま渡します（テンプレート型引数は自動的に `MockFastService` と推論されます）。`Compute(5)` が `15` を返したとき、2 倍の `30` が返ることを検証します。
+
+```cpp
+// tests/test_a2_template_di.cpp
 TEST(DesignA2TemplateDI, DoublesComputedValueWithoutVirtualOverhead) {
     MockFastService mock_service;
 
     EXPECT_CALL(mock_service, Compute(5)).WillOnce(Return(15));
 
-    // 関数テンプレートの引数にモックをそのまま渡す（型推論で MockFastService が選ばれる）
     EXPECT_EQ(ExecuteFast(mock_service, 5), 30);
 }
 ```
@@ -181,7 +241,7 @@ TEST(DesignA2TemplateDI, DoublesComputedValueWithoutVirtualOverhead) {
 
 #### 概要
 
-- **仕組み**: 変更不可の既存 C グローバル関数を 1 行呼ぶだけのインターフェース（`ILegacyApi`）とプロダクション実装（`RealLegacyApi`）を挟み、利用側は A-1 と同じく DI で受け取る。`RealLegacyApi` 自体はロジックを持たない 1 行委譲のため単体テスト対象外とし、利用側をモックでテストする。
+- **仕組み**: 変更不可の既存 C グローバル関数を 1 行呼ぶだけの基底クラス（`ILegacyApi`）とプロダクション実装（`RealLegacyApi`）を挟み、利用側は A-1 と同じく DI で受け取ります。`RealLegacyApi` 自体はロジックを持たない 1 行委譲のため単体テスト対象外とし、利用側をモックでテストします。
 - **使いどころ**: 既存 C グローバル関数（HAL、ドライバ API、OS システムコール等）を A-1 と同じ流儀でモック化したいとき。
 - **メリット**: Makefile を触らず通常テストに統合できる。同一テストバイナリ内で本物の C 関数とモックを混在できる。
 - **トレードオフ**: C 関数を 1 行呼ぶだけのラッパークラスが増える。呼び出し元のプロダクションコードを DI 構造へ変更する必要がある。
@@ -189,30 +249,63 @@ TEST(DesignA2TemplateDI, DoublesComputedValueWithoutVirtualOverhead) {
 
 #### 実装例
 
-プロダクションコード（ラッパーとテスト対象）:  
-`LegacyClient::GetScaledValue()` は `ILegacyApi::ReadValue()` の戻り値に `scale_` を掛けて返す。
+##### 1. プロダクションコード
 
-```cpp
-// include/legacy_wrapper.h
-class ILegacyApi {
- public:
-    virtual ~ILegacyApi() = default;
-    virtual int ReadValue(int channel) = 0;
-};
+- `legacy_read_value`: 変更不可の既存 C グローバル関数です。
 
-class RealLegacyApi : public ILegacyApi {
- public:
-    int ReadValue(int channel) override { return legacy_read_value(channel); }
-};
+  ```cpp
+  // include/legacy_c_api.h
+  extern "C" int legacy_read_value(int channel);
+  ```
 
-// src/legacy_wrapper.cpp（テスト対象）
-int LegacyClient::GetScaledValue(int channel) const {
-    return api_.ReadValue(channel) * scale_;
-}
-```
+- `ILegacyApi`: `ReadValue(int channel)` を純粋仮想関数として持つ基底クラスです。
 
-モック定義とテストコード:  
-`ILegacyApi` を継承した `MockLegacyApi` で `ReadValue()` をモック化し、`LegacyClient` に注入してテストする。
+  ```cpp
+  // include/legacy_wrapper.h
+  class ILegacyApi {
+   public:
+      virtual ~ILegacyApi() = default;
+      virtual int ReadValue(int channel) = 0;
+  };
+  ```
+
+- `RealLegacyApi`: `ILegacyApi` を継承し、`ReadValue()` の中で `legacy_read_value()` を 1 行呼び出すだけの薄いラッパーです。
+
+  ```cpp
+  // include/legacy_wrapper.h
+  class RealLegacyApi : public ILegacyApi {
+   public:
+      int ReadValue(int channel) override { return legacy_read_value(channel); }
+  };
+  ```
+
+- `LegacyClient`: コンストラクタで `ILegacyApi` の参照とスケール係数 `scale_` を受け取ります。`GetScaledValue(int channel)` は `api_.ReadValue(channel)` の結果に `scale_` を掛けて返します。
+
+  ```cpp
+  // include/legacy_wrapper.h（抜粋）
+  class LegacyClient {
+   public:
+      LegacyClient(ILegacyApi& api, int scale);
+      int GetScaledValue(int channel) const;
+
+   private:
+      ILegacyApi& api_;
+      int scale_;
+  };
+  ```
+
+  ```cpp
+  // src/legacy_wrapper.cpp
+  LegacyClient::LegacyClient(ILegacyApi& api, int scale) : api_(api), scale_(scale) {}
+
+  int LegacyClient::GetScaledValue(int channel) const {
+      return api_.ReadValue(channel) * scale_;
+  }
+  ```
+
+##### 2. モックの作成
+
+`ILegacyApi` を継承し、`ReadValue()` を `MOCK_METHOD` でモック化した `MockLegacyApi` を用意します。
 
 ```cpp
 // tests/mocks/mock_legacy_api.h
@@ -220,16 +313,20 @@ class MockLegacyApi : public ILegacyApi {
  public:
     MOCK_METHOD(int, ReadValue, (int channel), (override));
 };
+```
 
+##### 3. テストコード
+
+`LegacyClient` に `MockLegacyApi` と `scale_ = 2` を渡します。`ReadValue(3)` が `50` を返すよう設定し、`GetScaledValue(3)` が `50 * 2 = 100` を返すことを検証します。
+
+```cpp
 // tests/test_a3_thin_wrapper.cpp
 TEST(DesignA3ThinWrapper, ScalesValueReturnedByWrappedCApi) {
     MockLegacyApi mock_api;
-    LegacyClient client(mock_api, 2);  // scale_ = 2 で初期化
+    LegacyClient client(mock_api, 2);
 
-    // C 関数 legacy_read_value(3) の代わりに ReadValue(3) が 50 を返すよう設定
     EXPECT_CALL(mock_api, ReadValue(3)).WillOnce(Return(50));
 
-    // LegacyClient のロジック（50 * 2 = 100）をハードウェアなしで検証できる
     EXPECT_EQ(client.GetScaledValue(3), 100);
 }
 ```
@@ -240,7 +337,7 @@ TEST(DesignA3ThinWrapper, ScalesValueReturnedByWrappedCApi) {
 
 #### 概要
 
-- **仕組み**: プロダクション側の C 関数（`src/legacy_c_api.cpp`）と同じシンボル名の `extern "C"` 関数を偽 `.cpp` に定義し、Makefile 側でプロダクションの `.o` を `filter-out` で除外して偽 `.o` をリンクする。偽関数はグローバルポインタ経由で gmock に委譲し、テストフィクスチャの `SetUp()` / `TearDown()` でポインタを設定・リセットする。
+- **仕組み**: プロダクション側の C 関数（`src/legacy_c_api.cpp`）と同じシンボル名の `extern "C"` 関数を偽 `.cpp` に定義し、Makefile 側でプロダクションの `.o` を `filter-out` で除外して偽 `.o` をリンクします。偽関数はグローバルポインタ経由で gmock に処理を委譲し、テストフィクスチャの `SetUp()` / `TearDown()` でポインタを設定・リセットします。
 - **使いどころ**:
   - HAL・ドライバ・外部 SDK などの下位 C レイヤーを、テスト環境全体で一律に偽物へ差し替えたいとき
   - レガシーコードに 1 行も手を加えず、リファクタリング前の安全網（特性テスト）を先に張りたいとき
@@ -254,15 +351,32 @@ TEST(DesignA3ThinWrapper, ScalesValueReturnedByWrappedCApi) {
 
 #### 実装例
 
-プロダクションコード（テスト対象）と偽 C 関数:
+##### 1. プロダクションコード
+
+`ReadLegacyWithOffset` は、ラッパーや DI を一切使わず、既存の C グローバル関数 `legacy_read_value(channel)` を直接呼び出して `offset` を加算する関数です。
 
 ```cpp
-// src/legacy_direct_user.cpp（テスト対象: 既存 C 関数を直接呼んでいる）
+// src/legacy_direct_user.cpp
 int ReadLegacyWithOffset(int channel, int offset) {
     return legacy_read_value(channel) + offset;
 }
+```
 
-// tests/link_seam/fake_legacy_c_api.cpp（リンク時に差し替える偽 C 関数）
+##### 2. 偽 C 関数とモックの作成
+
+リンク時に本物の `src/legacy_c_api.o` の代わりへ差し込む `fake_legacy_c_api.cpp` を用意します。同名の `extern "C" int legacy_read_value(int channel)` を定義し、グローバルポインタ `g_active_mock` が指す gmock オブジェクトへ呼び出しを転送します。
+
+```cpp
+// tests/link_seam/fake_legacy_c_api.h
+class FakeLegacyCApiMock {
+ public:
+    MOCK_METHOD(int, legacy_read_value, (int channel));
+};
+extern FakeLegacyCApiMock* g_active_mock;
+```
+
+```cpp
+// tests/link_seam/fake_legacy_c_api.cpp
 extern "C" int legacy_read_value(int channel) {
     if (poc::link_seam::g_active_mock != nullptr) {
         return poc::link_seam::g_active_mock->legacy_read_value(channel);
@@ -271,7 +385,10 @@ extern "C" int legacy_read_value(int channel) {
 }
 ```
 
-テストコード（`TEST_F` フィクスチャでグローバルポインタを管理）:
+##### 3. テストコード
+
+`TEST_F` フィクスチャを使い、各テストの開始時（`SetUp()`）に `g_active_mock` へモックを登録し、終了時（`TearDown()`）に必ず `nullptr` へ戻します。  
+`ReadLegacyWithOffset(2, 3)` を呼ぶと、リンク時にすり替えられた偽 `legacy_read_value(2)` が `mock_` を経由して `77` を返し、結果として `77 + 3 = 80` になることを検証します。
 
 ```cpp
 // tests/link_seam/test_a4_link_seam.cpp
@@ -284,7 +401,6 @@ class DesignA4LinkSeamTest : public ::testing::Test {
 };
 
 TEST_F(DesignA4LinkSeamTest, ReplacesLegacyCFunctionAtLinkTime) {
-    // プロダクション側の ReadLegacyWithOffset() が内部で呼ぶ legacy_read_value(2) を差し替える
     EXPECT_CALL(mock_, legacy_read_value(2)).WillOnce(Return(77));
 
     EXPECT_EQ(ReadLegacyWithOffset(2, 3), 80);
@@ -295,11 +411,13 @@ TEST_F(DesignA4LinkSeamTest, ReplacesLegacyCFunctionAtLinkTime) {
 
 ## B. テスト記述テクニック（gmock の機能）
 
+ここからは、A-1 の `MockService` を使って具体的な検証パターンをどう書くかを解説します。
+
 ### B-1: Out 引数（ポインタ / 参照）
 
 #### 概要
 
-- **仕組み**: ポインタ引数の参照先を書き換える `SetArgPointee<N>(値)`、または参照引数を書き換える `SetArgReferee<N>(値)`（`N` は 0 始まりの引数インデックス）を使う。「引数の書き換え」と「戻り値 `Return(true)`」の 2 つのアクションを同時に実行するため、`DoAll(...)` でまとめる（`Return(...)` は必ず `DoAll` の最後に置く）。
+- **仕組み**: ポインタ引数の参照先を書き換える `SetArgPointee<N>(値)`、または参照引数を書き換える `SetArgReferee<N>(値)`（`N` は 0 始まりの引数インデックス）を使います。「引数の書き換え」と「戻り値 `Return(true)`」の 2 つのアクションを同時に実行するため、`DoAll(...)` でまとめます（`Return(...)` は必ず `DoAll` の最後に置きます）。
 - **使いどころ**: 戻り値で成否（`bool` やエラーコード）を返し、ポインタや参照の引数経由で結果値を書き戻す関数。
 - **メリット**: C スタイルの Out 引数 API をそのままテストできる。
 - **トレードオフ**: 引数インデックス `<N>` の指定がシグネチャ変更に弱い。
@@ -307,8 +425,10 @@ TEST_F(DesignA4LinkSeamTest, ReplacesLegacyCFunctionAtLinkTime) {
 
 #### 実装例
 
-プロダクションコード（テスト対象）:  
-`ReadPtr()` / `ReadRef()` が `true` を返せば書き込まれた `value` を返し、`false` なら `fallback_` を返す。
+##### 1. プロダクションコード
+
+`IService::ReadPtr(int* out_value)` と `IService::ReadRef(int& out_value)` は、値の読み取りに成功したら引数に値を書き込んで `true` を返し、失敗したら `false` を返すメソッドです。  
+`ServiceClient::FetchWithPtr()` / `FetchWithRef()` は、読み取りに成功すれば取得した `value` を返し、失敗すればコンストラクタで渡された `fallback_` を返します。
 
 ```cpp
 // src/service_client.cpp
@@ -329,44 +449,53 @@ int ServiceClient::FetchWithRef() {
 }
 ```
 
-テストコード（引数のアドレス自体は問わないため、引数マッチャには `_` を指定する）:
+##### 2. テストコード
 
-```cpp
-// tests/test_b1_out_args.cpp
-// 成功ケース（ポインタ Out 引数: bool ReadPtr(int* out_value)）
-TEST(TechniqueB1OutArgs, SetsPointerOutArgument) {
-    MockService mock_service;
-    ServiceClient client(mock_service, -1);  // fallback_ = -1
+引数のローカル変数アドレス自体は問わないため、引数マッチャには `_`（任意の値）を指定します。
 
-    // 第 0 引数 (*out_value) に 123 を書き込み、戻り値として true を返す
-    EXPECT_CALL(mock_service, ReadPtr(_))
-        .WillOnce(DoAll(SetArgPointee<0>(123), Return(true)));
+- 成功ケース（ポインタ Out 引数）: `SetArgPointee<0>(123)` で第 0 引数の参照先に `123` を書き込み、`DoAll(..., Return(true))` で戻り値 `true` を返します。
 
-    EXPECT_EQ(client.FetchWithPtr(), 123);
-}
+  ```cpp
+  // tests/test_b1_out_args.cpp
+  TEST(TechniqueB1OutArgs, SetsPointerOutArgument) {
+      MockService mock_service;
+      ServiceClient client(mock_service, -1);  // fallback_ = -1
 
-// 失敗ケース（戻り値 false なので引数の書き換えは不要）
-TEST(TechniqueB1OutArgs, ReturnsFallbackWhenPointerReadFails) {
-    MockService mock_service;
-    ServiceClient client(mock_service, -1);
+      EXPECT_CALL(mock_service, ReadPtr(_))
+          .WillOnce(DoAll(SetArgPointee<0>(123), Return(true)));
 
-    EXPECT_CALL(mock_service, ReadPtr(_)).WillOnce(Return(false));
+      EXPECT_EQ(client.FetchWithPtr(), 123);
+  }
+  ```
 
-    EXPECT_EQ(client.FetchWithPtr(), -1);
-}
+- 失敗ケース: 戻り値 `false` だけ返せばよいため `SetArgPointee` は不要です。`fallback_` の `-1` が返ることを確認します。
 
-// 成功ケース（参照 Out 引数: bool ReadRef(int& out_value)）
-TEST(TechniqueB1OutArgs, SetsReferenceOutArgument) {
-    MockService mock_service;
-    ServiceClient client(mock_service, -1);
+  ```cpp
+  // tests/test_b1_out_args.cpp
+  TEST(TechniqueB1OutArgs, ReturnsFallbackWhenPointerReadFails) {
+      MockService mock_service;
+      ServiceClient client(mock_service, -1);
 
-    // 第 0 引数 (out_value) に 456 を代入し、戻り値として true を返す
-    EXPECT_CALL(mock_service, ReadRef(_))
-        .WillOnce(DoAll(SetArgReferee<0>(456), Return(true)));
+      EXPECT_CALL(mock_service, ReadPtr(_)).WillOnce(Return(false));
 
-    EXPECT_EQ(client.FetchWithRef(), 456);
-}
-```
+      EXPECT_EQ(client.FetchWithPtr(), -1);
+  }
+  ```
+
+- 成功ケース（参照 Out 引数）: `SetArgReferee<0>(456)` で第 0 引数の参照先に `456` を代入し、`Return(true)` を返します。
+
+  ```cpp
+  // tests/test_b1_out_args.cpp
+  TEST(TechniqueB1OutArgs, SetsReferenceOutArgument) {
+      MockService mock_service;
+      ServiceClient client(mock_service, -1);
+
+      EXPECT_CALL(mock_service, ReadRef(_))
+          .WillOnce(DoAll(SetArgReferee<0>(456), Return(true)));
+
+      EXPECT_EQ(client.FetchWithRef(), 456);
+  }
+  ```
 
 ---
 
@@ -374,13 +503,13 @@ TEST(TechniqueB1OutArgs, SetsReferenceOutArgument) {
 
 #### 概要
 
-- **仕組み**: モッククラスを `NiceMock<T>` または `StrictMock<T>` でラップすることで、`EXPECT_CALL` が設定されていないメソッドが呼ばれたときの挙動を切り替える。
+- **仕組み**: モッククラスを `NiceMock<T>` または `StrictMock<T>` でラップすることで、`EXPECT_CALL` が設定されていないメソッドが呼ばれたときの挙動を切り替えます。
 
-| ラッパー             | `EXPECT_CALL` のない呼び出しへの挙動                     | 使いどころ                                                               |
-| :------------------- | :------------------------------------------------------- | :----------------------------------------------------------------------- |
-| `NiceMock<T>`        | 警告を出さず無視（デフォルト値を返す）                   | 通常の単体テスト（関心事だけに `EXPECT_CALL` を書きたい場合）            |
-| 素の `T` (NaggyMock) | 標準出力に `Uninteresting mock function call` 警告を出す | デフォルト                                                               |
-| `StrictMock<T>`      | 即座にテスト失敗とする                                   | 意図しない副作用（ハードウェア制御コマンド送信など）を絶対に許さない箇所 |
+| ラッパー | `EXPECT_CALL` のない呼び出しへの挙動 | 使いどころ |
+| :--- | :--- | :--- |
+| `NiceMock<T>` | 警告を出さず無視（デフォルト値を返す） | 通常の単体テスト（関心事だけに `EXPECT_CALL` を書きたい場合） |
+| 素の `T` (NaggyMock) | 標準出力に `Uninteresting mock function call` 警告を出す | デフォルト |
+| `StrictMock<T>` | 即座にテスト失敗とする | 意図しない副作用（ハードウェア制御コマンド送信など）を絶対に許さない箇所 |
 
 - **使いどころ**: テストの関心外である初期化関数やログ出力などの呼び出し警告を制御したいとき。
 - **トレードオフ**: `NiceMock` はノイズが減る代わりに想定外の呼び出しを見逃しやすい。`StrictMock` は意図しない副作用を確実に検知できる代わりに、内部手順のわずかな変更でテストが壊れやすい。
@@ -388,31 +517,42 @@ TEST(TechniqueB1OutArgs, SetsReferenceOutArgument) {
 
 #### 実装例
 
-テスト対象は A-1 で示した `ServiceClient::RunBasic(10)`（内部で `Init()` と `Compute(10)` の 2 つを呼ぶ）。同じ処理でも `NiceMock` と `StrictMock` で記述が変わる。
+##### 1. プロダクションコード
 
-```cpp
-// tests/test_b2_nice_strict_mock.cpp
-// NiceMock: テストの関心事である Compute() だけ書けばよい（Init() は警告なしで無視）
-TEST(TechniqueB2NiceStrictMock, NiceMockIgnoresUninterestingCalls) {
-    NiceMock<MockService> mock_service;
-    ServiceClient client(mock_service);
+A-1 と同じ `ServiceClient::RunBasic(int x)` を使います。初回呼び出し時は内部で `Init()` と `Compute(x)` の 2 つが呼ばれます。
 
-    EXPECT_CALL(mock_service, Compute(10)).WillOnce(Return(99));
+##### 2. テストコード
 
-    EXPECT_EQ(client.RunBasic(10), 99);
-}
+同じ `client.RunBasic(10)` の呼び出しでも、モックのラップ方法によって書き方が変わります。
 
-// StrictMock: 呼ばれるすべての関数を明示しないと即座にテスト失敗になる
-TEST(TechniqueB2NiceStrictMock, StrictMockRequiresAllCallsToBeExpected) {
-    StrictMock<MockService> mock_service;
-    ServiceClient client(mock_service);
+- `NiceMock<MockService>` の場合: `Init()` への `EXPECT_CALL` を書かなくても警告が出ず、関心事である `Compute(10)` だけを記述できます。
 
-    EXPECT_CALL(mock_service, Init()).Times(1);  // これを書かないと失敗する
-    EXPECT_CALL(mock_service, Compute(10)).WillOnce(Return(99));
+  ```cpp
+  // tests/test_b2_nice_strict_mock.cpp
+  TEST(TechniqueB2NiceStrictMock, NiceMockIgnoresUninterestingCalls) {
+      NiceMock<MockService> mock_service;
+      ServiceClient client(mock_service);
 
-    EXPECT_EQ(client.RunBasic(10), 99);
-}
-```
+      EXPECT_CALL(mock_service, Compute(10)).WillOnce(Return(99));
+
+      EXPECT_EQ(client.RunBasic(10), 99);
+  }
+  ```
+
+- `StrictMock<MockService>` の場合: 呼ばれるすべてのメソッドを明示する必要があるため、`Init()` への `EXPECT_CALL` を省くとテスト失敗になります。
+
+  ```cpp
+  // tests/test_b2_nice_strict_mock.cpp
+  TEST(TechniqueB2NiceStrictMock, StrictMockRequiresAllCallsToBeExpected) {
+      StrictMock<MockService> mock_service;
+      ServiceClient client(mock_service);
+
+      EXPECT_CALL(mock_service, Init()).Times(1);  // これを書かないと失敗する
+      EXPECT_CALL(mock_service, Compute(10)).WillOnce(Return(99));
+
+      EXPECT_EQ(client.RunBasic(10), 99);
+  }
+  ```
 
 ---
 
@@ -420,7 +560,7 @@ TEST(TechniqueB2NiceStrictMock, StrictMockRequiresAllCallsToBeExpected) {
 
 #### 概要
 
-- **仕組み**: `.WillOnce(...)` をチェーンして呼び出し回数ごとの戻り値やアクションを順番に定義する。チェーンした個数がそのまま暗黙の期待呼び出し回数（`.Times(N)`）になる。最後の状態以降ずっと同じ値を返したい場合は末尾に `.WillRepeatedly(Return(...))` を付ける。
+- **仕組み**: `.WillOnce(...)` をチェーンして呼び出し回数ごとの戻り値やアクションを順番に定義します。チェーンした個数がそのまま暗黙の期待呼び出し回数（`.Times(N)`）になります。最後の状態以降ずっと同じ値を返したい場合は末尾に `.WillRepeatedly(Return(...))` を付けます。
 - **使いどころ**: リトライ処理やポーリングなど、「1 回目は失敗、2 回目は成功」といった呼び出し回数ごとの挙動変化を検証したいとき。
 - **メリット**: `.WillOnce(...)` をチェーンするだけで状態遷移を直感的に書ける。
 - **トレードオフ**: 呼び出し回数に強く依存するため、リトライ回数やポーリング回数の仕様変更でテスト修正が必要になる。
@@ -428,8 +568,9 @@ TEST(TechniqueB2NiceStrictMock, StrictMockRequiresAllCallsToBeExpected) {
 
 #### 実装例
 
-プロダクションコード（テスト対象）:  
-最大 `max_attempts` 回まで `Send()` を呼び、途中で `true` が返ったら即座に `true` で抜ける。
+##### 1. プロダクションコード
+
+`ServiceClient::SendWithRetry(req, max_attempts)` は、`service_.Send(req)` を最大 `max_attempts` 回まで繰り返し呼び出します。途中で `true` が返ったらその時点でリトライを打ち切って `true` を返し、すべて失敗したら `false` を返します。
 
 ```cpp
 // src/service_client.cpp
@@ -443,34 +584,39 @@ bool ServiceClient::SendWithRetry(const Request& req, int max_attempts) {
 }
 ```
 
-テストコード:
+##### 2. テストコード
 
-```cpp
-// tests/test_b3_state_transition.cpp
-// 1 回目失敗 -> 2 回目成功（最大 3 回リトライのうち 2 回目で抜けることも同時に検証）
-TEST(TechniqueB3StateTransition, SucceedsOnSecondAttemptAfterInitialFailure) {
-    MockService mock_service;
-    ServiceClient client(mock_service);
+- 2 回目で成功するケース: `.WillOnce(Return(false)).WillOnce(Return(true))` と 2 つ繋げることで、「1 回目失敗 → 2 回目成功」を再現しつつ、最大 3 回のうち **2 回目でループを抜けていること** も同時に検証しています（もし 3 回目が呼ばれたらテスト失敗になります）。
 
-    EXPECT_CALL(mock_service, Send(_))
-        .WillOnce(Return(false))  // 1 回目
-        .WillOnce(Return(true));  // 2 回目
+  ```cpp
+  // tests/test_b3_state_transition.cpp
+  TEST(TechniqueB3StateTransition, SucceedsOnSecondAttemptAfterInitialFailure) {
+      MockService mock_service;
+      ServiceClient client(mock_service);
 
-    const Request req{1, 100};
-    EXPECT_TRUE(client.SendWithRetry(req, 3));
-}
+      EXPECT_CALL(mock_service, Send(_))
+          .WillOnce(Return(false))  // 1 回目
+          .WillOnce(Return(true));  // 2 回目
 
-// 最大回数 (3 回) すべて失敗して false を返すケース
-TEST(TechniqueB3StateTransition, FailsWhenAllAttemptsFail) {
-    MockService mock_service;
-    ServiceClient client(mock_service);
+      const Request req{1, 100};
+      EXPECT_TRUE(client.SendWithRetry(req, 3));
+  }
+  ```
 
-    EXPECT_CALL(mock_service, Send(_))
-        .WillOnce(Return(false))
-        .WillOnce(Return(false))
-        .WillOnce(Return(false));
+- すべて失敗するケース: `Return(false)` を 3 回繋げ、最大回数すべて失敗したときに `false` が返ることを検証しています。
 
-    const Request req{1, 100};
-    EXPECT_FALSE(client.SendWithRetry(req, 3));
-}
-```
+  ```cpp
+  // tests/test_b3_state_transition.cpp
+  TEST(TechniqueB3StateTransition, FailsWhenAllAttemptsFail) {
+      MockService mock_service;
+      ServiceClient client(mock_service);
+
+      EXPECT_CALL(mock_service, Send(_))
+          .WillOnce(Return(false))
+          .WillOnce(Return(false))
+          .WillOnce(Return(false));
+
+      const Request req{1, 100};
+      EXPECT_FALSE(client.SendWithRetry(req, 3));
+  }
+  ```

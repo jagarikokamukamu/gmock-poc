@@ -444,6 +444,8 @@ TEST(DesignA3ThinWrapper, ScalesValueReturnedByWrappedCApi) {
 
 ### A-4: リンク時すり替え（Link Seam）
 
+プロダクションコードに一切手を加えず、リンクするオブジェクトファイル（`.o`）を差し替えることで依存先を切り替えるアプローチです。
+
 #### 概要
 
 - **仕組み**: プロダクション側の C 関数（`src/legacy_c_api.cpp`）と同じシンボル名の `extern "C"` 関数を偽 `.cpp` に定義し、Makefile 側でプロダクションの `.o` を `filter-out` で除外して偽 `.o` をリンクします。偽関数はグローバルポインタ経由で gmock に処理を委譲し、テストフィクスチャの `SetUp()` / `TearDown()` でポインタを設定・リセットします。
@@ -456,47 +458,97 @@ TEST(DesignA3ThinWrapper, ScalesValueReturnedByWrappedCApi) {
   - **テスト単位で個別の `.o` を差し替え始めると Makefile が破綻する**（組み合わせごとに別バイナリが必要になるため、使う場合はレイヤー単位の一律差し替えに限定する）。
   - C 関数からモックへ橋渡しするグローバルポインタ（`g_active_mock`）が必要になり、`TearDown()` でのリセット漏れや並列テストで壊れやすい。
   - 同一テストバイナリ内で本物の C 関数と偽物を混在できない。
-- **対応コード**: [legacy_direct_user.h](../include/legacy_direct_user.h), [fake_legacy_c_api.h](../tests/link_seam/fake_legacy_c_api.h), [fake_legacy_c_api.cpp](../tests/link_seam/fake_legacy_c_api.cpp), [test_a4_link_seam.cpp](../tests/link_seam/test_a4_link_seam.cpp)
+- **対応コード**: [legacy_direct_user.h](../include/legacy_direct_user.h), [fake_legacy_c_api.h](../tests/link_seam/fake_legacy_c_api.h), [fake_legacy_c_api.cpp](../tests/link_seam/fake_legacy_c_api.cpp), [test_a4_link_seam.cpp](../tests/link_seam/test_a4_link_seam.cpp), [Makefile](../Makefile)
 
 #### 実装例
 
 ##### 1. プロダクションコード
 
-`ReadLegacyWithOffset` は、ラッパーや DI を一切使わず、既存の C グローバル関数 `legacy_read_value(channel)` を直接呼び出して `offset` を加算する関数です。
+ここでは、既存の C 関数 `legacy_read_value` と、それを直接呼び出す `ReadLegacyWithOffset` の 2 つを扱います。A-3 のようなラッパーや DI はありません。
 
-```cpp
-// src/legacy_direct_user.cpp
-int ReadLegacyWithOffset(int channel, int offset) {
-    return legacy_read_value(channel) + offset;
-}
-```
+- `legacy_read_value`: プロダクション側の既存 C グローバル関数の実装です。
+
+  ```cpp
+  // src/legacy_c_api.cpp
+  extern "C" int legacy_read_value(int channel) {
+      return channel * 100;
+  }
+  ```
+
+- `ReadLegacyWithOffset`: `legacy_read_value(channel)` を直接呼び出し、その結果に `offset` を加算して返す関数です。
+
+  ```cpp
+  // src/legacy_direct_user.cpp
+  int ReadLegacyWithOffset(int channel, int offset) {
+      return legacy_read_value(channel) + offset;
+  }
+  ```
 
 ##### 2. 偽 C 関数とモックの作成
 
-リンク時に本物の `src/legacy_c_api.o` の代わりへ差し込む `fake_legacy_c_api.cpp` を用意します。同名の `extern "C" int legacy_read_value(int channel)` を定義し、グローバルポインタ `g_active_mock` が指す gmock オブジェクトへ呼び出しを転送します。
+`ReadLegacyWithOffset` を単体テストするとき、内部で直接呼び出している本物の `legacy_read_value`（`src/legacy_c_api.o`）を動かさずにテストするため、リンク時に差し込む偽 C 関数とモックを用意します。以下の 3 つの要素で構成します。
 
-```cpp
-// tests/link_seam/fake_legacy_c_api.h
-class FakeLegacyCApiMock {
- public:
-    MOCK_METHOD(int, legacy_read_value, (int channel));
-};
-extern FakeLegacyCApiMock* g_active_mock;
+- `FakeLegacyCApiMock`（モッククラス）: C 関数 `legacy_read_value()` の呼び出しを gmock で制御・検証するためのモッククラスです。
+
+  ```cpp
+  // tests/link_seam/fake_legacy_c_api.h（抜粋）
+  namespace poc {
+  namespace link_seam {
+
+  class FakeLegacyCApiMock {
+   public:
+      MOCK_METHOD(int, legacy_read_value, (int channel));
+  };
+
+  }  // namespace link_seam
+  }  // namespace poc
+  ```
+
+- `g_active_mock`（橋渡し用のグローバルポインタ）: C 関数には引数でモックを渡せないため、テスト中のモックを共有するグローバルポインタを用意します。ヘッダで `extern` 宣言し、`.cpp` で実体を `nullptr` として定義します。
+
+  ```cpp
+  // tests/link_seam/fake_legacy_c_api.h（抜粋）
+  namespace poc {
+  namespace link_seam {
+  extern FakeLegacyCApiMock* g_active_mock;
+  }  // namespace link_seam
+  }  // namespace poc
+  ```
+
+  ```cpp
+  // tests/link_seam/fake_legacy_c_api.cpp（抜粋）
+  namespace poc {
+  namespace link_seam {
+  FakeLegacyCApiMock* g_active_mock = nullptr;
+  }  // namespace link_seam
+  }  // namespace poc
+  ```
+
+- 偽の `legacy_read_value`（呼び出しを転送する C 関数）: 本物の `src/legacy_c_api.cpp` と同じ `extern "C"` シンボル名で定義し、呼ばれたら `g_active_mock` へ処理を転送します。
+
+  ```cpp
+  // tests/link_seam/fake_legacy_c_api.cpp（抜粋）
+  extern "C" int legacy_read_value(int channel) {
+      if (poc::link_seam::g_active_mock != nullptr) {
+          return poc::link_seam::g_active_mock->legacy_read_value(channel);
+      }
+      return -1;
+  }
+  ```
+
+##### 3. Makefile でのリンク差し替え
+
+テストバイナリのリンク時に、本物の `legacy_c_api.o` を除外して `fake_legacy_c_api.o` を代わりにリンクします（詳細は [Makefile](../Makefile) を参照）。
+
+```makefile
+LINK_SEAM_LIB_OBJS := $(filter-out $(OBJ_DIR)/legacy_c_api.o, $(LIB_OBJS))
+LINK_SEAM_SRCS     := tests/link_seam/test_a4_link_seam.cpp tests/link_seam/fake_legacy_c_api.cpp
 ```
 
-```cpp
-// tests/link_seam/fake_legacy_c_api.cpp
-extern "C" int legacy_read_value(int channel) {
-    if (poc::link_seam::g_active_mock != nullptr) {
-        return poc::link_seam::g_active_mock->legacy_read_value(channel);
-    }
-    return -1;
-}
-```
+##### 4. テストコード
 
-##### 3. テストコード
+テストの前後処理を共通化できる `TEST_F`（テストフィクスチャ）を使い、各テストの開始時（`SetUp()`）に `g_active_mock` へモックを登録し、終了時（`TearDown()`）に必ず `nullptr` へ戻します。
 
-`TEST_F` フィクスチャを使い、各テストの開始時（`SetUp()`）に `g_active_mock` へモックを登録し、終了時（`TearDown()`）に必ず `nullptr` へ戻します。  
 `ReadLegacyWithOffset(2, 3)` を呼ぶと、リンク時にすり替えられた偽 `legacy_read_value(2)` が `mock_` を経由して `77` を返し、結果として `77 + 3 = 80` になることを検証します。
 
 ```cpp

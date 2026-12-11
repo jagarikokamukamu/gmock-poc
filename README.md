@@ -6,25 +6,25 @@ Makefile を使用する Linux サーバー組み込み C++ プロジェクト�
 
 gmock のパターンは「依存の差し替え方式」と「テスト記述テクニック」の 2 つに分かれる。いずれにもメリットとトレードオフがあるため、要件（性能制約・変更範囲・Makefile の保守性）に応じて使い分ける。
 
-- **A. 依存の差し替え方式（設計の選択）**: プロダクションコードとテストの境界（Seam）をどう作るか
-- **B. テスト記述テクニック（gmock の機能）**: 差し替えたモックの挙動と検証をどう書くか
+- **Seam（依存の差し替え方式）**: プロダクションコードとテストの境界（Seam）をどう作るか
+- **Behavior（モックの振る舞い定義）**: 差し替えたモックの挙動と検証をどう書くか
 
-## A. 依存の差し替え方式（A-1〜A-4）
+## Seam: 依存の差し替え方式（Seam-1〜Seam-4）
 
 | ID | 方式 | メリット | トレードオフ（コスト・制約） | サンプル |
 | :-: | :--- | :--- | :--- | :--- |
-| A-1 | 仮想関数 ＋ DI | テストが書きやすい。Makefile 変更不要。実装を `.cpp` に隠蔽できる | インターフェースクラスが増える。`virtual` 呼び出しコスト・vtable が発生する | [test_a1_virtual_di.cpp](tests/test_a1_virtual_di.cpp) |
-| A-2 | テンプレート ＋ DI | `virtual` コストゼロ（インライン展開可）。継承不要 | 実装をヘッダに書く必要があり、コンパイル時間・コードサイズが増えやすい | [test_a2_template_di.cpp](tests/test_a2_template_di.cpp) |
-| A-3 | 薄いラッパークラス化 | 既存 C API を A-1 と同じ流儀で扱える。同一バイナリ内で本物・偽物を混在可能 | ラッパーのボイラープレートが増える。呼び出し元のプロダクションコードに DI の手を入れる必要がある | [test_a3_thin_wrapper.cpp](tests/test_a3_thin_wrapper.cpp) |
-| A-4 | リンク時すり替え | プロダクションコード変更ゼロ。実行時コストゼロ。下位層一律差し替えなら Makefile 変更も 1 箇所 | テスト単位で個別差し替えすると Makefile が破綻。グローバル状態管理が必要。本物・偽物の混在不可 | [test_a4_link_seam.cpp](tests/link_seam/test_a4_link_seam.cpp) |
+| Seam-1 | 仮想関数 ＋ DI | テストが書きやすい。Makefile 変更不要。実装を `.cpp` に隠蔽できる | インターフェースクラスが増える。`virtual` 呼び出しコスト・vtable が発生する | [test_seam_01_virtual_di.cpp](tests/test_seam_01_virtual_di.cpp) |
+| Seam-2 | テンプレート ＋ DI | `virtual` コストゼロ（インライン展開可）。継承不要 | 実装をヘッダに書く必要があり、コンパイル時間・コードサイズが増えやすい | [test_seam_02_template_di.cpp](tests/test_seam_02_template_di.cpp) |
+| Seam-3 | 薄いラッパークラス化 | 既存 C API を Seam-1 と同じ流儀で扱える。同一バイナリ内で本物・偽物を混在可能 | ラッパーのボイラープレートが増える。呼び出し元のプロダクションコードに DI の手を入れる必要がある | [test_seam_03_thin_wrapper.cpp](tests/test_seam_03_thin_wrapper.cpp) |
+| Seam-4 | リンク時すり替え | プロダクションコード変更ゼロ。実行時コストゼロ。下位層一律差し替えなら Makefile 変更も 1 箇所 | テスト単位で個別差し替えすると Makefile が破綻。グローバル状態管理が必要。本物・偽物の混在不可 | [test_seam_04_link_seam.cpp](tests/link_seam/test_seam_04_link_seam.cpp) |
 
-## B. テスト記述テクニック（B-1〜B-3）
+## Behavior: モックの振る舞い定義（Behavior-1〜Behavior-3）
 
 | ID | テクニック | メリット | トレードオフ（コスト・制約） | サンプル |
 | :-: | :--- | :--- | :--- | :--- |
-| B-1 | Out 引数 (`SetArgPointee` / `Referee`) | C スタイルのポインタ/参照引数 API をそのままテストできる | 引数インデックス `<N>` 指定がシグネチャ変更に弱い | [test_b1_out_args.cpp](tests/test_b1_out_args.cpp) |
-| B-2 | `NiceMock` / `StrictMock` | 関心外の警告を消せる（`Nice`）／予期しない呼び出しを確実に検知できる（`Strict`） | `Nice` は想定外の呼び出しを見逃しやすい／`Strict` は内部変更でテストが壊れやすい | [test_b2_nice_strict_mock.cpp](tests/test_b2_nice_strict_mock.cpp) |
-| B-3 | 連続呼び出し (`.WillOnce` チェーン) | リトライや状態遷移を直感的に書ける | 呼び出し回数に強く依存するため、リトライ回数等の変更でテスト修正が必要 | [test_b3_state_transition.cpp](tests/test_b3_state_transition.cpp) |
+| Behavior-1 | Out 引数 (`SetArgPointee` / `Referee`) | C スタイルのポインタ/参照引数 API をそのままテストできる | 引数インデックス `<N>` 指定がシグネチャ変更に弱い | [test_behavior_01_out_args.cpp](tests/test_behavior_01_out_args.cpp) |
+| Behavior-2 | `NiceMock` / `StrictMock` | 関心外の警告を消せる（`Nice`）／予期しない呼び出しを確実に検知できる（`Strict`） | `Nice` は想定外の呼び出しを見逃しやすい／`Strict` は内部変更でテストが壊れやすい | [test_behavior_02_nice_strict_mock.cpp](tests/test_behavior_02_nice_strict_mock.cpp) |
+| Behavior-3 | 連続呼び出し (`.WillOnce` チェーン) | リトライや状態遷移を直感的に書ける | 呼び出し回数に強く依存するため、リトライ回数等の変更でテスト修正が必要 | [test_behavior_03_state_transition.cpp](tests/test_behavior_03_state_transition.cpp) |
 
 ## 前提環境
 
@@ -35,9 +35,9 @@ gmock のパターンは「依存の差し替え方式」と「テスト記述�
 
 ## ドキュメント
 
-基本と応用を分離している。まず基本編で A/B の各パターンのトレードオフを把握し、必要に応じて応用編を参照する。
+基本と応用を分離している。まず基本編で Seam / Behavior の各パターンのトレードオフを把握し、必要に応じて応用編を参照する。
 
-- **基本編**: [docs/01_basics.md](docs/01_basics.md) — A-1〜A-4（依存の差し替え方式）と B-1〜B-3（テスト記述テクニック）の解説
+- **基本編**: [docs/01_basics.md](docs/01_basics.md) — Seam-1〜4（依存の差し替え方式）と Behavior-1〜3（モックの振る舞い定義）の解説
 - **応用編**: [docs/02_advanced.md](docs/02_advanced.md) — `ON_CALL` / `Matcher` / `InSequence` / `Invoke`、アンチパターン集、GCC 8 / C++14 / ASan 運用 Tips
 
 ## クイックスタート
@@ -49,7 +49,7 @@ gmock のパターンは「依存の差し替え方式」と「テスト記述�
 
 ```bash
 make all        # プロダクションバイナリ build/app をビルド
-make test       # 全テスト (A-1〜A-4, B-1〜B-3, 応用編) をビルド＆実行
+make test       # 全テスト (Seam-1〜4, Behavior-1〜3, 応用編) をビルド＆実行
 make test-asan  # AddressSanitizer + UBSan 有効で全テストを実行
 ```
 
@@ -66,16 +66,16 @@ docker run --rm -v "$(pwd):/workspace" gmock-poc-rocky8 make test-asan
 ```text
 .
 ├── .devcontainer/          # Rocky Linux 8 + GCC 8 + GoogleTest v1.14.0 コンテナ設定
-├── Makefile                # A-1〜A-3 / B-1〜B-3 は自動検出、A-4 のみリンク差し替えルールを定義
+├── Makefile                # Seam-1〜3 / Behavior-1〜3 は自動検出、Seam-4 のみリンク差し替えルールを定義
 ├── docs/
-│   ├── 01_basics.md        # 基本編 (A-1〜A-4, B-1〜B-3)
+│   ├── 01_basics.md        # 基本編 (Seam-1〜4, Behavior-1〜3)
 │   └── 02_advanced.md      # 応用編 (Matcher, InSequence, Invoke, アンチパターン, 運用Tips)
 ├── include/                # プロダクションヘッダ
 ├── src/                    # プロダクションソース
 └── tests/
     ├── mocks/              # ヘッダオンリーモック (Makefile 変更不要)
-    ├── test_a1_*.cpp 〜 test_a3_*.cpp
-    ├── test_b1_*.cpp 〜 test_b3_*.cpp
+    ├── test_seam_01_*.cpp 〜 test_seam_03_*.cpp
+    ├── test_behavior_01_*.cpp 〜 test_behavior_03_*.cpp
     ├── test_advanced.cpp   # 応用編の動作確認テスト
-    └── link_seam/          # A-4 専用ディレクトリ（偽 .cpp + テスト）
+    └── link_seam/          # Seam-4 専用ディレクトリ（偽 .cpp + テスト）
 ```

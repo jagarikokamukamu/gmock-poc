@@ -1,6 +1,6 @@
-# 基本編: 依存の差し替え方式（A-1〜A-4）とテスト記述テクニック（B-1〜B-3）
+# 基本編: 依存の差し替え方式（Seam-1〜4）とモックの振る舞い定義（Behavior-1〜3）
 
-gmock の基本パターンを、**「A. 依存の差し替え方式（設計の選択）」** と **「B. テスト記述テクニック（gmock の機能）」** に分離してまとめています。  
+gmock の基本パターンを、**「Seam: 依存の差し替え方式」** と **「Behavior: モックの振る舞い定義」** に分離してまとめています。  
 各パターンは **「概要（仕組み・トレードオフ）」** と **「実装例（プロダクションコード → モックの作成 → テストコード）」** の順で解説します。
 
 ---
@@ -21,7 +21,7 @@ class MockService : public IService {
 };
 ```
 
-- 基底クラスを継承しない場合（A-2 など）は第 4 引数 `(override)` を省略します。
+- 基底クラスを継承しない場合（Seam-2 など）は第 4 引数 `(override)` を省略します。
 - 戻り値型や引数型にカンマを含む場合（例: `std::pair<int, int>`）は括弧で囲みます（`MOCK_METHOD((std::pair<int, int>), Foo, (), (override))`）。
 
 ### テスト関数の 3 ステップ
@@ -49,11 +49,11 @@ TEST(SuiteName, TestName) {
 
 ---
 
-## A. 依存の差し替え方式（設計の選択）
+## Seam: 依存の差し替え方式（設計の選択）
 
 テスト対象のコードが内部で呼び出している外部モジュール・ハードウェア処理・既存 C 関数などを **依存先** と呼びます。この章では、単体テスト時にその依存先を実物からモックへ差し替えられるようにするための設計パターンを 4 つ紹介します。
 
-### A-1: 仮想関数 ＋ DI
+### Seam-1: 仮想関数 ＋ DI
 
 まず、もっとも基本的な使い方について解説します。
 
@@ -63,7 +63,7 @@ TEST(SuiteName, TestName) {
 - **使いどころ**: 新規に作成する C++ コードの基本形。
 - **メリット**: テスト容易性が高い。ヘッダオンリーモックで完結するため Makefile の変更が不要。具象実装を `.cpp` に隠蔽できる。
 - **トレードオフ**: 基底クラスが増える。`virtual` 呼び出しコストと vtable が発生する。
-- **対応コード**: [service_interface.h](../include/service_interface.h), [service_client.h](../include/service_client.h), [mock_service.h](../tests/mocks/mock_service.h), [test_a1_virtual_di.cpp](../tests/test_a1_virtual_di.cpp)
+- **対応コード**: [service_interface.h](../include/service_interface.h), [service_client.h](../include/service_client.h), [mock_service.h](../tests/mocks/mock_service.h), [test_seam_01_virtual_di.cpp](../tests/test_seam_01_virtual_di.cpp)
 
 #### 実装例
 
@@ -160,8 +160,8 @@ class MockService : public IService {
 - `ServiceClient::RunBasic()` のテスト: 2 回呼び出しても `Init()` が 1 回だけ呼ばれること（`.Times(1)`）、引数 `7` で `42`・引数 `8` で `48` が返ることを確認します。
 
   ```cpp
-  // tests/test_a1_virtual_di.cpp
-  TEST(DesignA1VirtualDI, InitializesOnceAndComputesValues) {
+  // tests/test_seam_01_virtual_di.cpp
+  TEST(Seam01VirtualDI, InitializesOnceAndComputesValues) {
       MockService mock_service;
       ServiceClient client(mock_service);
 
@@ -209,8 +209,8 @@ class MockService : public IService {
 - `ComputeWithOffset()` のテスト: 自由関数に `MockService` を直接渡し、`Compute(7)` が `42` を返したときに `+ 3` されて `45` になることを確認します。
 
   ```cpp
-  // tests/test_a1_virtual_di.cpp
-  TEST(DesignA1VirtualDI, FreeFunctionAcceptsInterfaceByReference) {
+  // tests/test_seam_01_virtual_di.cpp
+  TEST(Seam01VirtualDI, FreeFunctionAcceptsInterfaceByReference) {
       MockService mock_service;
 
       EXPECT_CALL(mock_service, Compute(7)).WillOnce(Return(42));
@@ -231,9 +231,9 @@ class MockService : public IService {
 
 ---
 
-### A-2: テンプレート ＋ DI
+### Seam-2: テンプレート ＋ DI
 
-A-1 の `virtual` 呼び出しコストを避けたい場合のアプローチです。
+Seam-1 の `virtual` 呼び出しコストを避けたい場合のアプローチです。
 
 #### 概要
 
@@ -241,13 +241,13 @@ A-1 の `virtual` 呼び出しコストを避けたい場合のアプローチ�
 - **使いどころ**: 割り込み近傍や高頻度ループなど、`virtual` 呼び出しのオーバーヘッドを避けたい箇所。
 - **メリット**: 実行時コストゼロ（インライン展開可能）。基底クラスの継承が不要。Makefile の変更が不要。
 - **トレードオフ**: 実装をヘッダに書く必要があり、コンパイル時間・コードサイズが増えやすい。テンプレート由来のコンパイルエラーが読みにくくなる。
-- **対応コード**: [fast_client.h](../include/fast_client.h), [test_a2_template_di.cpp](../tests/test_a2_template_di.cpp)
+- **対応コード**: [fast_client.h](../include/fast_client.h), [test_seam_02_template_di.cpp](../tests/test_seam_02_template_di.cpp)
 
 #### 実装例
 
 ##### 1. プロダクションコード
 
-ここでは、関数テンプレート `ExecuteFast` と、そこに渡して使う具象クラス `FastServiceImpl` の 2 つを扱います。A-1 のような抽象基底クラスは存在しません。
+ここでは、関数テンプレート `ExecuteFast` と、そこに渡して使う具象クラス `FastServiceImpl` の 2 つを扱います。Seam-1 のような抽象基底クラスは存在しません。
 
 - `ExecuteFast`: `Compute(int)` メソッドを持つ任意の型 `ServiceT` の参照を受け取り、`service.Compute(x)` の結果を 2 倍にして返す関数テンプレートです。
 - `ExecuteFast`: 型パラメータ `ServiceT` の参照を受け取り、`service.Compute(x)` の結果を 2 倍にして返す関数テンプレートです。`ServiceT` には `Compute(int)` メソッドを持つ任意の型を指定できます。
@@ -285,10 +285,10 @@ A-1 の `virtual` 呼び出しコストを避けたい場合のアプローチ�
 
 `ExecuteFast` を単体テストするとき、先ほどの `FastServiceImpl` の代わりとなるモッククラス `MockFastService` を作成します。
 
-A-1 と異なり共通の基底クラスが存在しないため、`MockFastService` は**どのクラスも継承しません**。テンプレート引数 `ServiceT` は「同じシグネチャの `Compute(int)` を持っていること」だけをコンパイル時に要求するため、継承なしでそのまま差し替えられます。継承しないため、`MOCK_METHOD` の第 4 引数 `(override)` も不要です。
+Seam-1 と異なり共通の基底クラスが存在しないため、`MockFastService` は**どのクラスも継承しません**。テンプレート引数 `ServiceT` は「同じシグネチャの `Compute(int)` を持っていること」だけをコンパイル時に要求するため、継承なしでそのまま差し替えられます。継承しないため、`MOCK_METHOD` の第 4 引数 `(override)` も不要です。
 
 ```cpp
-// tests/test_a2_template_di.cpp
+// tests/test_seam_02_template_di.cpp
 class MockFastService {
  public:
     MOCK_METHOD(int, Compute, (int input));
@@ -300,8 +300,8 @@ class MockFastService {
 プロダクションで渡していた `FastServiceImpl` の代わりに `MockFastService` を渡します。`ExecuteFast(mock_service, 5)` と呼ぶだけでテンプレート型引数は自動的に `MockFastService` と推論されます（`ExecuteFast<MockFastService>(...)` と明示する必要はありません）。
 
 ```cpp
-// tests/test_a2_template_di.cpp
-TEST(DesignA2TemplateDI, DoublesComputedValueWithoutVirtualOverhead) {
+// tests/test_seam_02_template_di.cpp
+TEST(Seam02TemplateDI, DoublesComputedValueWithoutVirtualOverhead) {
     MockFastService mock_service;
 
     EXPECT_CALL(mock_service, Compute(5)).WillOnce(Return(15));
@@ -333,17 +333,17 @@ TEST(DesignA2TemplateDI, DoublesComputedValueWithoutVirtualOverhead) {
 
 ---
 
-### A-3: 薄いラッパークラス化
+### Seam-3: 薄いラッパークラス化
 
-変更不可の既存 C グローバル関数（HAL や OS API など）を、A-1 と同じ仮想関数 ＋ DI の形へ持ち込むアプローチです。
+変更不可の既存 C グローバル関数（HAL や OS API など）を、Seam-1 と同じ仮想関数 ＋ DI の形へ持ち込むアプローチです。
 
 #### 概要
 
-- **仕組み**: 変更不可の既存 C グローバル関数を 1 行呼ぶだけの基底クラス（`ILegacyApi`）とプロダクション実装（`RealLegacyApi`）を挟み、利用側は A-1 と同じく DI で受け取ります。`RealLegacyApi` 自体はロジックを持たない 1 行委譲のため単体テスト対象外とし、利用側をモックでテストします。
-- **使いどころ**: 既存 C グローバル関数（HAL、ドライバ API、OS システムコール等）を A-1 と同じ流儀でモック化したいとき。
+- **仕組み**: 変更不可の既存 C グローバル関数を 1 行呼ぶだけの基底クラス（`ILegacyApi`）とプロダクション実装（`RealLegacyApi`）を挟み、利用側は Seam-1 と同じく DI で受け取ります。`RealLegacyApi` 自体はロジックを持たない 1 行委譲のため単体テスト対象外とし、利用側をモックでテストします。
+- **使いどころ**: 既存 C グローバル関数（HAL、ドライバ API、OS システムコール等）を Seam-1 と同じ流儀でモック化したいとき。
 - **メリット**: Makefile を触らず通常テストに統合できる。同一テストバイナリ内で本物の C 関数とモックを混在できる。
 - **トレードオフ**: C 関数を 1 行呼ぶだけのラッパークラスが増える。呼び出し元のプロダクションコードを DI 構造へ変更する必要がある。
-- **対応コード**: [legacy_c_api.h](../include/legacy_c_api.h), [legacy_wrapper.h](../include/legacy_wrapper.h), [mock_legacy_api.h](../tests/mocks/mock_legacy_api.h), [test_a3_thin_wrapper.cpp](../tests/test_a3_thin_wrapper.cpp)
+- **対応コード**: [legacy_c_api.h](../include/legacy_c_api.h), [legacy_wrapper.h](../include/legacy_wrapper.h), [mock_legacy_api.h](../tests/mocks/mock_legacy_api.h), [test_seam_03_thin_wrapper.cpp](../tests/test_seam_03_thin_wrapper.cpp)
 
 #### 実装例
 
@@ -429,8 +429,8 @@ class MockLegacyApi : public ILegacyApi {
 プロダクションで渡していた `RealLegacyApi` の代わりに `MockLegacyApi` を `LegacyClient` へ渡します。`ReadValue(3)` が `50` を返すよう設定し、`GetScaledValue(3)` が `50 * 2 = 100` を返すことを検証します。
 
 ```cpp
-// tests/test_a3_thin_wrapper.cpp
-TEST(DesignA3ThinWrapper, ScalesValueReturnedByWrappedCApi) {
+// tests/test_seam_03_thin_wrapper.cpp
+TEST(Seam03ThinWrapper, ScalesValueReturnedByWrappedCApi) {
     MockLegacyApi mock_api;
     LegacyClient client(mock_api, 2);
 
@@ -442,7 +442,7 @@ TEST(DesignA3ThinWrapper, ScalesValueReturnedByWrappedCApi) {
 
 ---
 
-### A-4: リンク時すり替え（Link Seam）
+### Seam-4: リンク時すり替え（Link Seam）
 
 プロダクションコードに一切手を加えず、リンクするオブジェクトファイル（`.o`）を差し替えることで依存先を切り替えるアプローチです。
 
@@ -458,13 +458,13 @@ TEST(DesignA3ThinWrapper, ScalesValueReturnedByWrappedCApi) {
   - **テスト単位で個別の `.o` を差し替え始めると Makefile が破綻する**（組み合わせごとに別バイナリが必要になるため、使う場合はレイヤー単位の一律差し替えに限定する）。
   - C 関数からモックへ橋渡しするグローバルポインタ（`g_active_mock`）が必要になり、`TearDown()` でのリセット漏れや並列テストで壊れやすい。
   - 同一テストバイナリ内で本物の C 関数と偽物を混在できない。
-- **対応コード**: [legacy_direct_user.h](../include/legacy_direct_user.h), [fake_legacy_c_api.h](../tests/link_seam/fake_legacy_c_api.h), [fake_legacy_c_api.cpp](../tests/link_seam/fake_legacy_c_api.cpp), [test_a4_link_seam.cpp](../tests/link_seam/test_a4_link_seam.cpp), [Makefile](../Makefile)
+- **対応コード**: [legacy_direct_user.h](../include/legacy_direct_user.h), [fake_legacy_c_api.h](../tests/link_seam/fake_legacy_c_api.h), [fake_legacy_c_api.cpp](../tests/link_seam/fake_legacy_c_api.cpp), [test_seam_04_link_seam.cpp](../tests/link_seam/test_seam_04_link_seam.cpp), [Makefile](../Makefile)
 
 #### 実装例
 
 ##### 1. プロダクションコード
 
-ここでは、既存の C 関数 `legacy_read_value` と、それを直接呼び出す `ReadLegacyWithOffset` の 2 つを扱います。A-3 のようなラッパーや DI はありません。
+ここでは、既存の C 関数 `legacy_read_value` と、それを直接呼び出す `ReadLegacyWithOffset` の 2 つを扱います。Seam-3 のようなラッパーや DI はありません。
 
 - `legacy_read_value`: プロダクション側の既存 C グローバル関数の実装です。
 
@@ -542,7 +542,7 @@ TEST(DesignA3ThinWrapper, ScalesValueReturnedByWrappedCApi) {
 
 ```makefile
 LINK_SEAM_LIB_OBJS := $(filter-out $(OBJ_DIR)/legacy_c_api.o, $(LIB_OBJS))
-LINK_SEAM_SRCS     := tests/link_seam/test_a4_link_seam.cpp tests/link_seam/fake_legacy_c_api.cpp
+LINK_SEAM_SRCS     := tests/link_seam/test_seam_04_link_seam.cpp tests/link_seam/fake_legacy_c_api.cpp
 ```
 
 ##### 4. テストコード
@@ -552,8 +552,8 @@ LINK_SEAM_SRCS     := tests/link_seam/test_a4_link_seam.cpp tests/link_seam/fake
 `ReadLegacyWithOffset(2, 3)` を呼ぶと、リンク時にすり替えられた偽 `legacy_read_value(2)` が `mock_` を経由して `77` を返し、結果として `77 + 3 = 80` になることを検証します。
 
 ```cpp
-// tests/link_seam/test_a4_link_seam.cpp
-class DesignA4LinkSeamTest : public ::testing::Test {
+// tests/link_seam/test_seam_04_link_seam.cpp
+class Seam04LinkSeamTest : public ::testing::Test {
  protected:
     void SetUp() override { g_active_mock = &mock_; }
     void TearDown() override { g_active_mock = nullptr; }  // 次テストへのリーク防止
@@ -561,7 +561,7 @@ class DesignA4LinkSeamTest : public ::testing::Test {
     FakeLegacyCApiMock mock_;
 };
 
-TEST_F(DesignA4LinkSeamTest, ReplacesLegacyCFunctionAtLinkTime) {
+TEST_F(Seam04LinkSeamTest, ReplacesLegacyCFunctionAtLinkTime) {
     EXPECT_CALL(mock_, legacy_read_value(2)).WillOnce(Return(77));
 
     EXPECT_EQ(ReadLegacyWithOffset(2, 3), 80);
@@ -570,11 +570,11 @@ TEST_F(DesignA4LinkSeamTest, ReplacesLegacyCFunctionAtLinkTime) {
 
 ---
 
-## B. テスト記述テクニック（gmock の機能）
+## Behavior: モックの振る舞い定義（gmock の機能）
 
-ここからは、A-1 の `MockService` を使って具体的な検証パターンをどう書くかを解説します。
+ここからは、Seam-1 の `MockService` を使って具体的な検証パターンをどう書くかを解説します。
 
-### B-1: Out 引数（ポインタ / 参照）
+### Behavior-1: Out 引数（ポインタ / 参照）
 
 #### 概要
 
@@ -582,7 +582,7 @@ TEST_F(DesignA4LinkSeamTest, ReplacesLegacyCFunctionAtLinkTime) {
 - **使いどころ**: 戻り値で成否（`bool` やエラーコード）を返し、ポインタや参照の引数経由で結果値を書き戻す関数。
 - **メリット**: C スタイルの Out 引数 API をそのままテストできる。
 - **トレードオフ**: 引数インデックス `<N>` の指定がシグネチャ変更に弱い。
-- **対応コード**: [test_b1_out_args.cpp](../tests/test_b1_out_args.cpp)
+- **対応コード**: [test_behavior_01_out_args.cpp](../tests/test_behavior_01_out_args.cpp)
 
 #### 実装例
 
@@ -617,8 +617,8 @@ int ServiceClient::FetchWithRef() {
 - 成功ケース（ポインタ Out 引数）: `SetArgPointee<0>(123)` で第 0 引数の参照先に `123` を書き込み、`DoAll(..., Return(true))` で戻り値 `true` を返します。
 
   ```cpp
-  // tests/test_b1_out_args.cpp
-  TEST(TechniqueB1OutArgs, SetsPointerOutArgument) {
+  // tests/test_behavior_01_out_args.cpp
+  TEST(Behavior01OutArgs, SetsPointerOutArgument) {
       MockService mock_service;
       ServiceClient client(mock_service, -1);  // fallback_ = -1
 
@@ -632,8 +632,8 @@ int ServiceClient::FetchWithRef() {
 - 失敗ケース: 戻り値 `false` だけ返せばよいため `SetArgPointee` は不要です。`fallback_` の `-1` が返ることを確認します。
 
   ```cpp
-  // tests/test_b1_out_args.cpp
-  TEST(TechniqueB1OutArgs, ReturnsFallbackWhenPointerReadFails) {
+  // tests/test_behavior_01_out_args.cpp
+  TEST(Behavior01OutArgs, ReturnsFallbackWhenPointerReadFails) {
       MockService mock_service;
       ServiceClient client(mock_service, -1);
 
@@ -646,8 +646,8 @@ int ServiceClient::FetchWithRef() {
 - 成功ケース（参照 Out 引数）: `SetArgReferee<0>(456)` で第 0 引数の参照先に `456` を代入し、`Return(true)` を返します。
 
   ```cpp
-  // tests/test_b1_out_args.cpp
-  TEST(TechniqueB1OutArgs, SetsReferenceOutArgument) {
+  // tests/test_behavior_01_out_args.cpp
+  TEST(Behavior01OutArgs, SetsReferenceOutArgument) {
       MockService mock_service;
       ServiceClient client(mock_service, -1);
 
@@ -660,7 +660,7 @@ int ServiceClient::FetchWithRef() {
 
 ---
 
-### B-2: `NiceMock` / `StrictMock`
+### Behavior-2: `NiceMock` / `StrictMock`
 
 #### 概要
 
@@ -674,13 +674,13 @@ int ServiceClient::FetchWithRef() {
 
 - **使いどころ**: テストの関心外である初期化関数やログ出力などの呼び出し警告を制御したいとき。
 - **トレードオフ**: `NiceMock` はノイズが減る代わりに想定外の呼び出しを見逃しやすい。`StrictMock` は意図しない副作用を確実に検知できる代わりに、内部手順のわずかな変更でテストが壊れやすい。
-- **対応コード**: [test_b2_nice_strict_mock.cpp](../tests/test_b2_nice_strict_mock.cpp)
+- **対応コード**: [test_behavior_02_nice_strict_mock.cpp](../tests/test_behavior_02_nice_strict_mock.cpp)
 
 #### 実装例
 
 ##### 1. プロダクションコード
 
-A-1 と同じ `ServiceClient::RunBasic(int x)` を使います。初回呼び出し時は内部で `Init()` と `Compute(x)` の 2 つが呼ばれます。
+Seam-1 と同じ `ServiceClient::RunBasic(int x)` を使います。初回呼び出し時は内部で `Init()` と `Compute(x)` の 2 つが呼ばれます。
 
 ##### 2. テストコード
 
@@ -689,8 +689,8 @@ A-1 と同じ `ServiceClient::RunBasic(int x)` を使います。初回呼び出
 - `NiceMock<MockService>` の場合: `Init()` への `EXPECT_CALL` を書かなくても警告が出ず、関心事である `Compute(10)` だけを記述できます。
 
   ```cpp
-  // tests/test_b2_nice_strict_mock.cpp
-  TEST(TechniqueB2NiceStrictMock, NiceMockIgnoresUninterestingCalls) {
+  // tests/test_behavior_02_nice_strict_mock.cpp
+  TEST(Behavior02NiceStrictMock, NiceMockIgnoresUninterestingCalls) {
       NiceMock<MockService> mock_service;
       ServiceClient client(mock_service);
 
@@ -703,8 +703,8 @@ A-1 と同じ `ServiceClient::RunBasic(int x)` を使います。初回呼び出
 - `StrictMock<MockService>` の場合: 呼ばれるすべてのメソッドを明示する必要があるため、`Init()` への `EXPECT_CALL` を省くとテスト失敗になります。
 
   ```cpp
-  // tests/test_b2_nice_strict_mock.cpp
-  TEST(TechniqueB2NiceStrictMock, StrictMockRequiresAllCallsToBeExpected) {
+  // tests/test_behavior_02_nice_strict_mock.cpp
+  TEST(Behavior02NiceStrictMock, StrictMockRequiresAllCallsToBeExpected) {
       StrictMock<MockService> mock_service;
       ServiceClient client(mock_service);
 
@@ -717,7 +717,7 @@ A-1 と同じ `ServiceClient::RunBasic(int x)` を使います。初回呼び出
 
 ---
 
-### B-3: 連続呼び出し・状態遷移
+### Behavior-3: 連続呼び出し・状態遷移
 
 #### 概要
 
@@ -725,7 +725,7 @@ A-1 と同じ `ServiceClient::RunBasic(int x)` を使います。初回呼び出
 - **使いどころ**: リトライ処理やポーリングなど、「1 回目は失敗、2 回目は成功」といった呼び出し回数ごとの挙動変化を検証したいとき。
 - **メリット**: `.WillOnce(...)` をチェーンするだけで状態遷移を直感的に書ける。
 - **トレードオフ**: 呼び出し回数に強く依存するため、リトライ回数やポーリング回数の仕様変更でテスト修正が必要になる。
-- **対応コード**: [test_b3_state_transition.cpp](../tests/test_b3_state_transition.cpp)
+- **対応コード**: [test_behavior_03_state_transition.cpp](../tests/test_behavior_03_state_transition.cpp)
 
 #### 実装例
 
@@ -750,8 +750,8 @@ bool ServiceClient::SendWithRetry(const Request& req, int max_attempts) {
 - 2 回目で成功するケース: `.WillOnce(Return(false)).WillOnce(Return(true))` と 2 つ繋げることで、「1 回目失敗 → 2 回目成功」を再現しつつ、最大 3 回のうち **2 回目でループを抜けていること** も同時に検証しています（もし 3 回目が呼ばれたらテスト失敗になります）。
 
   ```cpp
-  // tests/test_b3_state_transition.cpp
-  TEST(TechniqueB3StateTransition, SucceedsOnSecondAttemptAfterInitialFailure) {
+  // tests/test_behavior_03_state_transition.cpp
+  TEST(Behavior03StateTransition, SucceedsOnSecondAttemptAfterInitialFailure) {
       MockService mock_service;
       ServiceClient client(mock_service);
 
@@ -767,8 +767,8 @@ bool ServiceClient::SendWithRetry(const Request& req, int max_attempts) {
 - すべて失敗するケース: `Return(false)` を 3 回繋げ、最大回数すべて失敗したときに `false` が返ることを検証しています。
 
   ```cpp
-  // tests/test_b3_state_transition.cpp
-  TEST(TechniqueB3StateTransition, FailsWhenAllAttemptsFail) {
+  // tests/test_behavior_03_state_transition.cpp
+  TEST(Behavior03StateTransition, FailsWhenAllAttemptsFail) {
       MockService mock_service;
       ServiceClient client(mock_service);
 

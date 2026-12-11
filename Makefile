@@ -14,7 +14,7 @@ LIB_OBJS := $(patsubst src/%.cpp, $(OBJ_DIR)/%.o, $(LIB_SRCS))
 MAIN_OBJ := $(OBJ_DIR)/main.o
 
 # ==============================================================================
-# ヘッダオンリーモックで完結するテスト (A-1〜A-3, B-1〜B-3, 応用編)
+# ヘッダオンリーモックで完結するテスト (Seam-1〜3, Behavior-1〜3, 応用編)
 #   tests/test_*.cpp を自動検出するため、テストやモックヘッダを追加しても
 #   この Makefile の編集は不要。
 # ==============================================================================
@@ -23,14 +23,14 @@ UNIT_TEST_OBJS := $(patsubst tests/%.cpp, $(TEST_OBJ_DIR)/%.o, $(UNIT_TEST_SRCS)
 UNIT_TEST_BIN  := $(BUILD_DIR)/unit_tests
 
 # ==============================================================================
-# リンク時すり替えテスト (A-4: Link Seam)
+# リンク時すり替えテスト (Seam-4: Link Seam)
 #   本物の legacy_c_api.o とシンボル衝突するため、通常テストとは別リンクになる。
 #   HAL 等の下位レイヤーをプロジェクト一律で 1 箇所だけ差し替える用途なら実用的だが、
 #   テストごとに個別の .o を差し替え始めると専用ルールが増殖するため個別乱用は避ける。
 # ==============================================================================
-LINK_SEAM_BIN  := $(BUILD_DIR)/test_a4_link_seam
+LINK_SEAM_BIN  := $(BUILD_DIR)/test_seam_04_link_seam
 LINK_SEAM_LIB_OBJS := $(filter-out $(OBJ_DIR)/legacy_c_api.o, $(LIB_OBJS))
-LINK_SEAM_SRCS := tests/link_seam/test_a4_link_seam.cpp tests/link_seam/fake_legacy_c_api.cpp
+LINK_SEAM_SRCS := tests/link_seam/test_seam_04_link_seam.cpp tests/link_seam/fake_legacy_c_api.cpp
 LINK_SEAM_OBJS := $(patsubst tests/link_seam/%.cpp, $(TEST_OBJ_DIR)/link_seam_%.o, $(LINK_SEAM_SRCS))
 
 APP_BIN := $(BUILD_DIR)/app

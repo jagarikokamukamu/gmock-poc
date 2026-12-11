@@ -13,8 +13,8 @@ using ::testing::SetArgReferee;
 namespace poc {
 namespace {
 
-// B-1: Out 引数（ポインタ）を SetArgPointee<N> で書き換える
-TEST(TechniqueB1OutArgs, SetsPointerOutArgument) {
+// Behavior-1: Out 引数（ポインタ）を SetArgPointee<N> で書き換える
+TEST(Behavior01OutArgs, SetsPointerOutArgument) {
     MockService mock_service;
     ServiceClient client(mock_service, -1);
 
@@ -24,7 +24,7 @@ TEST(TechniqueB1OutArgs, SetsPointerOutArgument) {
     EXPECT_EQ(client.FetchWithPtr(), 123);
 }
 
-TEST(TechniqueB1OutArgs, ReturnsFallbackWhenPointerReadFails) {
+TEST(Behavior01OutArgs, ReturnsFallbackWhenPointerReadFails) {
     MockService mock_service;
     ServiceClient client(mock_service, -1);
 
@@ -33,8 +33,8 @@ TEST(TechniqueB1OutArgs, ReturnsFallbackWhenPointerReadFails) {
     EXPECT_EQ(client.FetchWithPtr(), -1);
 }
 
-// B-1: Out 引数（参照）を SetArgReferee<N> で書き換える
-TEST(TechniqueB1OutArgs, SetsReferenceOutArgument) {
+// Behavior-1: Out 引数（参照）を SetArgReferee<N> で書き換える
+TEST(Behavior01OutArgs, SetsReferenceOutArgument) {
     MockService mock_service;
     ServiceClient client(mock_service, -1);
 

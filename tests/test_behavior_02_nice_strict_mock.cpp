@@ -11,8 +11,8 @@ using ::testing::StrictMock;
 namespace poc {
 namespace {
 
-// B-2: NiceMock — テスト関心外の呼び出し（例: Init()）に対する警告を抑制する
-TEST(TechniqueB2NiceStrictMock, NiceMockIgnoresUninterestingCalls) {
+// Behavior-2: NiceMock — テスト関心外の呼び出し（例: Init()）に対する警告を抑制する
+TEST(Behavior02NiceStrictMock, NiceMockIgnoresUninterestingCalls) {
     NiceMock<MockService> mock_service;
     ServiceClient client(mock_service);
 
@@ -22,8 +22,8 @@ TEST(TechniqueB2NiceStrictMock, NiceMockIgnoresUninterestingCalls) {
     EXPECT_EQ(client.RunBasic(10), 99);
 }
 
-// B-2: StrictMock — 予期しない呼び出しを即座にテスト失敗とする
-TEST(TechniqueB2NiceStrictMock, StrictMockRequiresAllCallsToBeExpected) {
+// Behavior-2: StrictMock — 予期しない呼び出しを即座にテスト失敗とする
+TEST(Behavior02NiceStrictMock, StrictMockRequiresAllCallsToBeExpected) {
     StrictMock<MockService> mock_service;
     ServiceClient client(mock_service);
 

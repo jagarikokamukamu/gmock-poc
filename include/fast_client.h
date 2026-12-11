@@ -3,7 +3,7 @@
 
 namespace poc {
 
-// A-2: テンプレート + DI（virtual による動的ディスパッチコストを避けたい場合）
+// Seam-2: テンプレート + DI（virtual による動的ディスパッチコストを避けたい場合）
 template <typename ServiceT>
 int ExecuteFast(ServiceT& service, int x) {
     return service.Compute(x) * 2;

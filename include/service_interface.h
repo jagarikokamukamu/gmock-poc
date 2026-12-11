@@ -10,7 +10,7 @@ struct Request {
     int value;
 };
 
-// A-1 (仮想関数 + DI) の基本となるインターフェースクラス。
+// Seam-1 (仮想関数 + DI) の基本となるインターフェースクラス。
 // 仮想デストラクタを必ず定義すること。
 class IService {
  public:

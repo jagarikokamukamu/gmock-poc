@@ -7,7 +7,7 @@
 
 namespace poc {
 
-// A-3: 薄いラッパーインターフェースに対するヘッダオンリーモック
+// Seam-3: 薄いラッパーインターフェースに対するヘッダオンリーモック
 class MockLegacyApi : public ILegacyApi {
  public:
     MOCK_METHOD(int, ReadValue, (int channel), (override));

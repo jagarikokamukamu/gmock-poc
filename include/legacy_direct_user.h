@@ -3,7 +3,7 @@
 
 namespace poc {
 
-// A-4 (リンク時すり替え / Link Seam) の実演用:
+// Seam-4 (リンク時すり替え / Link Seam) の実演用:
 // 既存 C 関数を直接呼び出す関数。
 int ReadLegacyWithOffset(int channel, int offset);
 

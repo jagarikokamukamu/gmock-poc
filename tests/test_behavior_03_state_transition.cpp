@@ -10,8 +10,8 @@ using ::testing::Return;
 namespace poc {
 namespace {
 
-// B-3: 連続呼び出し・状態遷移（.WillOnce(...) のチェーンによるリトライ検証）
-TEST(TechniqueB3StateTransition, SucceedsOnSecondAttemptAfterInitialFailure) {
+// Behavior-3: 連続呼び出し・状態遷移（.WillOnce(...) のチェーンによるリトライ検証）
+TEST(Behavior03StateTransition, SucceedsOnSecondAttemptAfterInitialFailure) {
     MockService mock_service;
     ServiceClient client(mock_service);
 
@@ -24,7 +24,7 @@ TEST(TechniqueB3StateTransition, SucceedsOnSecondAttemptAfterInitialFailure) {
     EXPECT_TRUE(client.SendWithRetry(req, 3));
 }
 
-TEST(TechniqueB3StateTransition, FailsWhenAllAttemptsFail) {
+TEST(Behavior03StateTransition, FailsWhenAllAttemptsFail) {
     MockService mock_service;
     ServiceClient client(mock_service);
 

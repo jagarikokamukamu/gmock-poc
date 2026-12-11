@@ -10,16 +10,16 @@ class ServiceClient {
  public:
     explicit ServiceClient(IService& service, int fallback = -1);
 
-    // A-1 / B-2: 未初期化なら Init() を 1 度だけ呼び、Compute() の結果を返す
+    // Seam-1 / Behavior-2: 未初期化なら Init() を 1 度だけ呼び、Compute() の結果を返す
     int RunBasic(int x);
 
-    // B-1: ポインタ Out 引数で値を取得する（失敗時は fallback_）
+    // Behavior-1: ポインタ Out 引数で値を取得する（失敗時は fallback_）
     int FetchWithPtr();
 
-    // B-1: 参照 Out 引数で値を取得する（失敗時は fallback_）
+    // Behavior-1: 参照 Out 引数で値を取得する（失敗時は fallback_）
     int FetchWithRef();
 
-    // B-3: 最大 max_attempts 回リトライして Send() する
+    // Behavior-3: 最大 max_attempts 回リトライして Send() する
     bool SendWithRetry(const Request& req, int max_attempts);
 
     // 応用編 (InSequence): Init -> Compute -> Log の順で実行する

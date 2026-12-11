@@ -3,7 +3,7 @@
 
 namespace poc {
 
-// A-3: 既存 C グローバル関数をモック化するための薄いラッパーインターフェース
+// Seam-3: 既存 C グローバル関数をモック化するための薄いラッパーインターフェース
 class ILegacyApi {
  public:
     virtual ~ILegacyApi() = default;

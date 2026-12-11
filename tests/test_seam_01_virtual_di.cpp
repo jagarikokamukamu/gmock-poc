@@ -9,8 +9,8 @@ using ::testing::Return;
 namespace poc {
 namespace {
 
-// A-1 (クラス): コンストラクタで IService& を注入する例
-TEST(DesignA1VirtualDI, InitializesOnceAndComputesValues) {
+// Seam-1 (クラス): コンストラクタで IService& を注入する例
+TEST(Seam01VirtualDI, InitializesOnceAndComputesValues) {
     MockService mock_service;
     ServiceClient client(mock_service);
 
@@ -23,8 +23,8 @@ TEST(DesignA1VirtualDI, InitializesOnceAndComputesValues) {
     EXPECT_EQ(client.RunBasic(8), 48);
 }
 
-// A-1 (自由関数): 関数引数で IService& を注入する例
-TEST(DesignA1VirtualDI, FreeFunctionAcceptsInterfaceByReference) {
+// Seam-1 (自由関数): 関数引数で IService& を注入する例
+TEST(Seam01VirtualDI, FreeFunctionAcceptsInterfaceByReference) {
     MockService mock_service;
 
     EXPECT_CALL(mock_service, Compute(7)).WillOnce(Return(42));

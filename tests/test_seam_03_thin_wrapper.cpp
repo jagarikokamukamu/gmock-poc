@@ -9,8 +9,8 @@ using ::testing::Return;
 namespace poc {
 namespace {
 
-// A-3: 薄いラッパークラス化（既存 C グローバル関数を DI 可能な形にラップする）
-TEST(DesignA3ThinWrapper, ScalesValueReturnedByWrappedCApi) {
+// Seam-3: 薄いラッパークラス化（既存 C グローバル関数を DI 可能な形にラップする）
+TEST(Seam03ThinWrapper, ScalesValueReturnedByWrappedCApi) {
     MockLegacyApi mock_api;
     LegacyClient client(mock_api, 2);
 

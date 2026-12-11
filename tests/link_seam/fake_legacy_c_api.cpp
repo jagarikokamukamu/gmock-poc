@@ -5,7 +5,7 @@
 namespace poc {
 namespace link_seam {
 
-// A-4 (リンク時すり替え) のためのグローバルモックポインタ。
+// Seam-4 (リンク時すり替え) のためのグローバルモックポインタ。
 // テスト終了時 (TearDown) に必ず nullptr へリセットする。
 FakeLegacyCApiMock* g_active_mock = nullptr;
 

@@ -1,0 +1,24 @@
+{
+  "name": "gmock-poc (Rocky Linux 8 / GCC 8 / C++14)",
+  "build": {
+    "dockerfile": "Dockerfile",
+    "context": "."
+  },
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "ms-vscode.cpptools",
+        "ms-vscode.makefile-tools"
+      ],
+      "settings": {
+        "C_Cpp.default.cppStandard": "c++14",
+        "C_Cpp.default.compilerPath": "/usr/bin/g++",
+        "C_Cpp.default.includePath": [
+          "${workspaceFolder}/include",
+          "${workspaceFolder}/tests",
+          "/usr/local/include"
+        ]
+      }
+    }
+  }
+}

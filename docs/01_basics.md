@@ -800,35 +800,62 @@ int ServiceClient::RunBasic(int x) {
 
 ### Behavior-3: 連続呼び出し・状態遷移
 
-#### 概要
-
-- **仕組み**: `.WillOnce(...)` をチェーンして呼び出し回数ごとの戻り値やアクションを順番に定義します。チェーンした個数がそのまま暗黙の期待呼び出し回数（`.Times(N)`）になります。最後の状態以降ずっと同じ値を返したい場合は末尾に `.WillRepeatedly(Return(...))` を付けます。
-- **使いどころ**: リトライ処理やポーリングなど、「1 回目は失敗、2 回目は成功」といった呼び出し回数ごとの挙動変化を検証したいとき。
-- **メリット**: `.WillOnce(...)` をチェーンするだけで状態遷移を直感的に書ける。
-- **トレードオフ**: 呼び出し回数に強く依存するため、リトライ回数やポーリング回数の仕様変更でテスト修正が必要になる。
-- **対応コード**: [test_behavior_03_state_transition.cpp](../tests/test_behavior_03_state_transition.cpp)
+リトライ処理やポーリングなど、同じメソッドが複数回呼ばれたときに呼び出し回数ごとの戻り値や振る舞いを切り替えるパターンです。
 
 #### 実装例
 
 ##### 1. プロダクションコード
 
-`ServiceClient::SendWithRetry(req, max_attempts)` は、`service_.Send(req)` を最大 `max_attempts` 回まで繰り返し呼び出します。途中で `true` が返ったらその時点でリトライを打ち切って `true` を返し、すべて失敗したら `false` を返します。
+ここでは、テスト対象として `IService::Send()` に依存する `ServiceClient::SendWithRetry()` と、その引数型 `Request` を扱います。
+
+- `Request` と `IService::Send`: 送信データを表す構造体と、送信成否を `bool` で返す純粋仮想関数です。
+
+  ```cpp
+  // include/service_interface.h（抜粋）
+  struct Request {
+      int id;
+      int value;
+  };
+
+  class IService {
+   public:
+      virtual bool Send(const Request& req) = 0;
+  };
+  ```
+
+- `ServiceClient::SendWithRetry`: `service_.Send(req)` を最大 `max_attempts` 回まで繰り返し呼び出します。途中で `true` が返ったらその時点でリトライを打ち切って `true` を返し、すべて失敗したら `false` を返します。
+
+  ```cpp
+  // src/service_client.cpp
+  bool ServiceClient::SendWithRetry(const Request& req, int max_attempts) {
+      for (int i = 0; i < max_attempts; ++i) {
+          if (service_.Send(req)) {
+              return true;
+          }
+      }
+      return false;
+  }
+  ```
+
+##### 2. モック定義（抜粋）
+
+`MockService` に `Send` の `MOCK_METHOD` を定義します。
 
 ```cpp
-// src/service_client.cpp
-bool ServiceClient::SendWithRetry(const Request& req, int max_attempts) {
-    for (int i = 0; i < max_attempts; ++i) {
-        if (service_.Send(req)) {
-            return true;
-        }
-    }
-    return false;
-}
+// tests/mocks/mock_service.h（抜粋）
+class MockService : public IService {
+ public:
+    MOCK_METHOD(bool, Send, (const Request& req), (override));
+};
 ```
 
-##### 2. テストコード
+##### 3. テストコード
 
-- 2 回目で成功するケース: `.WillOnce(Return(false)).WillOnce(Return(true))` と 2 つ繋げることで、「1 回目失敗 → 2 回目成功」を再現しつつ、最大 3 回のうち **2 回目でループを抜けていること** も同時に検証しています（もし 3 回目が呼ばれたらテスト失敗になります）。
+2 回目のリトライで成功するケースと、最大回数すべて失敗するケースを検証します。
+
+- 2 回目で成功するケース:
+
+  1 回目が失敗し 2 回目で成功したときに、`SendWithRetry()` が `true` を返してループを抜けることを検証します。`MockService::Send()` には「1 回目は `false`、2 回目は `true` を返す」という連続した振る舞いを設定します。
 
   ```cpp
   // tests/test_behavior_03_state_transition.cpp
@@ -845,7 +872,12 @@ bool ServiceClient::SendWithRetry(const Request& req, int max_attempts) {
   }
   ```
 
-- すべて失敗するケース: `Return(false)` を 3 回繋げ、最大回数すべて失敗したときに `false` が返ることを検証しています。
+  - `.WillOnce(...)` を繋げた順に 1 回目・2 回目の戻り値が消費されます。
+  - `.WillOnce(...)` を 2 つ繋げると暗黙に「ちょうど 2 回呼ばれること（`.Times(2)`）」も検証されるため、最大 3 回のうち 2 回目でループを抜けていることも同時に保証されます（3 回目が呼ばれたらテスト失敗になります）。
+
+- すべて失敗するケース:
+
+  最大回数（3 回）すべて失敗したときに、`SendWithRetry()` が `false` を返すことを検証します。`Return(false)` を 3 回繋げて指定します。
 
   ```cpp
   // tests/test_behavior_03_state_transition.cpp
@@ -862,3 +894,20 @@ bool ServiceClient::SendWithRetry(const Request& req, int max_attempts) {
       EXPECT_FALSE(client.SendWithRetry(req, 3));
   }
   ```
+
+  > [!NOTE] 最後の状態以降ずっと同じ値を返したい場合
+  >
+  > 呼び出し回数の上限を縛らず「2 回目以降は何度呼ばれても `true` を返す」ようにしたい場合は、末尾に `.WillRepeatedly(...)` を付けます。
+  >
+  > ```cpp
+  > EXPECT_CALL(mock_service, Send(_))
+  >     .WillOnce(Return(false))
+  >     .WillRepeatedly(Return(true));
+  > ```
+
+#### まとめ
+
+- **使いどころ**: リトライ処理やポーリングなど、「1 回目は失敗、2 回目は成功」といった呼び出し回数ごとの挙動変化を検証したいとき。
+- **メリット**: `.WillOnce(...)` をチェーンするだけで状態遷移を直感的に書ける。
+- **トレードオフ**: 呼び出し回数に強く依存するため、リトライ回数やポーリング回数の仕様変更でテスト修正が必要になる。
+- **対応コード**: [service_interface.h](../include/service_interface.h), [service_client.cpp](../src/service_client.cpp), [mock_service.h](../tests/mocks/mock_service.h), [test_behavior_03_state_transition.cpp](../tests/test_behavior_03_state_transition.cpp)

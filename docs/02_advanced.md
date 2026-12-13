@@ -66,7 +66,9 @@ class AdvancedServiceTest : public ::testing::Test {
 
 ## 4. コールバック・カスタム動作 (`Invoke`)
 
-非同期処理の完了コールバックを発火させたいなど、組み込みアクション（`Return`, `SetArgPointee`）だけでは足りない場合は `Invoke` にラムダを渡す。
+組み込みアクション（`Return`, `SetArgPointee`）だけでは表現できない振る舞いは `Invoke` にラムダを渡して記述する。
+
+### コールバックの実行
 
 ```cpp
 EXPECT_CALL(mock_service_, ProcessAsync(4, _))
@@ -74,6 +76,24 @@ EXPECT_CALL(mock_service_, ProcessAsync(4, _))
         cb(input * 10);
     }));
 ```
+
+> [!NOTE] 多数回の呼び出しで異なる値を返す
+>
+> 10 回・100 回のように `.WillOnce(...)` を並べにくいケースでは、配列やカウンタをラムダでキャプチャして `.WillRepeatedly(Invoke(...))` で返す。センサーログ等の大規模データを CSV / JSON から使う場合も、`Invoke` 内でファイル I/O を行わず、テスト冒頭（または `SetUp()`）でメモリ上へ事前読み込みしておく。
+>
+> ```cpp
+> // 1. 事前読み込み（ファイル I/O はここで完結させる）
+> const std::vector<int> values = LoadValuesFromCsv("tests/testdata/sensor_log.csv");
+> ASSERT_FALSE(values.empty());
+> 
+> // 2. Invoke 内はメモリ上の配列から返すだけ
+> size_t idx = 0;
+> EXPECT_CALL(mock_service, Compute(_))
+>     .Times(values.size())
+>     .WillRepeatedly(Invoke([&values, &idx](int) {
+>         return values[idx++];
+>     }));
+> ```
 
 ---
 

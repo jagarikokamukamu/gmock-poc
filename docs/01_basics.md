@@ -586,49 +586,86 @@ TEST_F(Seam04LinkSeamTest, ReplacesLegacyCFunctionAtLinkTime) {
 
 ## Behavior: モックの振る舞い定義（gmock の機能）
 
-ここからは、Seam-1 の `MockService` を使って具体的な検証パターンをどう書くかを解説します。
+Seam で差し替えたモックに対し、テストケースに応じて **「どう振る舞わせるか（戻り値・引数書き換え等）」** と **「どう検証するか（警告制御・呼び出し回数の遷移等）」** を定義する代表的な 3 パターンを解説します。  
+いずれの例も `Seam-1` で定義した `IService`・`ServiceClient`・`MockService` を前提とします。
 
 ### Behavior-1: Out 引数（ポインタ / 参照）
 
-#### 概要
-
-- **仕組み**: ポインタ引数の参照先を書き換える `SetArgPointee<N>(値)`、または参照引数を書き換える `SetArgReferee<N>(値)`（`N` は 0 始まりの引数インデックス）を使います。「引数の書き換え」と「戻り値 `Return(true)`」の 2 つのアクションを同時に実行するため、`DoAll(...)` でまとめます（`Return(...)` は必ず `DoAll` の最後に置きます）。
-- **使いどころ**: 戻り値で成否（`bool` やエラーコード）を返し、ポインタや参照の引数経由で結果値を書き戻す関数。
-- **メリット**: C スタイルの Out 引数 API をそのままテストできる。
-- **トレードオフ**: 引数インデックス `<N>` の指定がシグネチャ変更に弱い。
-- **対応コード**: [test_behavior_01_out_args.cpp](../tests/test_behavior_01_out_args.cpp)
+ポインタや参照の引数経由で結果値を書き戻し、戻り値で成否を返す関数をモック化するパターンです。
 
 #### 実装例
 
 ##### 1. プロダクションコード
 
-`IService::ReadPtr(int* out_value)` と `IService::ReadRef(int& out_value)` は、値の読み取りに成功したら引数に値を書き込んで `true` を返し、失敗したら `false` を返すメソッドです。  
-`ServiceClient::FetchWithPtr()` / `FetchWithRef()` は、読み取りに成功すれば取得した `value` を返し、失敗すればコンストラクタで渡された `fallback_` を返します。
+ここでは、テスト対象として `IService::ReadPtr()` に依存する `ServiceClient::FetchWithPtr()` と、`IService::ReadRef()` に依存する `ServiceClient::FetchWithRef()` の 2 つを扱います。
+
+- `IService::ReadPtr` / `ReadRef`: 読み取りに成功したら引数（ポインタまたは参照）に値を書き込んで `true` を返し、失敗したら `false` を返す純粋仮想関数です。
+
+  ```cpp
+  // include/service_interface.h（抜粋）
+  class IService {
+   public:
+      virtual bool ReadPtr(int* out_value) = 0;
+      virtual bool ReadRef(int& out_value) = 0;
+  };
+  ```
+
+- `ServiceClient::ServiceClient`（コンストラクタ）: 依存先の `IService&` と、読み取り失敗時に返す `fallback_` を受け取って保持します。
+
+  ```cpp
+  // src/service_client.cpp
+  ServiceClient::ServiceClient(IService& service, int fallback)
+      : service_(service), fallback_(fallback), initialized_(false) {}
+  ```
+
+- `ServiceClient::FetchWithPtr`: ローカル変数 `value` のポインタを `ReadPtr()` に渡します。成功（`true`）なら書き込まれた `value` を返し、失敗（`false`）ならコンストラクタで渡された `fallback_` を返します。
+
+  ```cpp
+  // src/service_client.cpp
+  int ServiceClient::FetchWithPtr() {
+      int value = 0;
+      if (!service_.ReadPtr(&value)) {
+          return fallback_;
+      }
+      return value;
+  }
+  ```
+
+- `ServiceClient::FetchWithRef`: 参照版の `ReadRef()` を呼び出し、同様に成功時は `value`、失敗時は `fallback_` を返します。
+
+  ```cpp
+  // src/service_client.cpp
+  int ServiceClient::FetchWithRef() {
+      int value = 0;
+      if (!service_.ReadRef(value)) {
+          return fallback_;
+      }
+      return value;
+  }
+  ```
+
+##### 2. モック定義（抜粋）
+
+`MockService` に `ReadPtr` と `ReadRef` の `MOCK_METHOD` を定義します。
 
 ```cpp
-// src/service_client.cpp
-int ServiceClient::FetchWithPtr() {
-    int value = 0;
-    if (!service_.ReadPtr(&value)) {
-        return fallback_;
-    }
-    return value;
-}
-
-int ServiceClient::FetchWithRef() {
-    int value = 0;
-    if (!service_.ReadRef(value)) {
-        return fallback_;
-    }
-    return value;
-}
+// tests/mocks/mock_service.h（抜粋）
+class MockService : public IService {
+ public:
+    MOCK_METHOD(bool, ReadPtr, (int* out_value), (override));
+    MOCK_METHOD(bool, ReadRef, (int& out_value), (override));
+};
 ```
 
-##### 2. テストコード
+##### 3. テストコード
 
-引数のローカル変数アドレス自体は問わないため、引数マッチャには `_`（任意の値）を指定します。
+ポインタ版・参照版の成功ケースと、失敗時に `fallback_` が返るケースを検証します。
 
-- 成功ケース（ポインタ Out 引数）: `SetArgPointee<0>(123)` で第 0 引数の参照先に `123` を書き込み、`DoAll(..., Return(true))` で戻り値 `true` を返します。
+- 成功ケース（ポインタ Out 引数）
+
+  `ReadPtr()` が成功したときに`FetchWithPtr()` が書き込まれた値 (`123`) を返すことを検証します。
+  
+  `MockService::ReadPtr()`に設定する期待値と振る舞いの内容は、「任意の引数で 1 回呼ばれること」と「ポインタ参照先へ `123` を書き込んで `true` を返すこと」です。
 
   ```cpp
   // tests/test_behavior_01_out_args.cpp
@@ -643,7 +680,15 @@ int ServiceClient::FetchWithRef() {
   }
   ```
 
-- 失敗ケース: 戻り値 `false` だけ返せばよいため `SetArgPointee` は不要です。`fallback_` の `-1` が返ることを確認します。
+  - `ReadPtr(_)`: `_` は任意の引数にマッチするマッチャです。渡されるローカル変数のアドレス自体は問わないため `_` を使います。
+  - `SetArgPointee<0>(123)`: 第 0 引数（0 始まり）のポインタ参照先に `123` を書き込みます。
+  - `DoAll(..., Return(true))`: 複数のアクションを順番に実行し、最後のアクション（`Return(true)`）をメソッドの戻り値として返します。
+
+- 失敗ケース（ポインタ Out 引数）
+
+  `ReadPtr()` が失敗したときに `FetchWithPtr()` が `fallback_`（`-1`）を返すことを検証します。
+  
+  失敗時は引数へ値を書き込まないため、`SetArgPointee` や `DoAll` は不要で `Return(false)` のみを指定します。
 
   ```cpp
   // tests/test_behavior_01_out_args.cpp
@@ -657,7 +702,11 @@ int ServiceClient::FetchWithRef() {
   }
   ```
 
-- 成功ケース（参照 Out 引数）: `SetArgReferee<0>(456)` で第 0 引数の参照先に `456` を代入し、`Return(true)` を返します。
+- 成功ケース（参照 Out 引数）
+
+  `ReadRef()` が成功したときに`FetchWithRef()` が書き込まれた値（`456`）を返すことを検証します。
+  
+  ポインタではなく参照引数へ書き込むため、`SetArgPointee` の代わりに `SetArgReferee<0>(456)` を使います。
 
   ```cpp
   // tests/test_behavior_01_out_args.cpp
@@ -671,6 +720,13 @@ int ServiceClient::FetchWithRef() {
       EXPECT_EQ(client.FetchWithRef(), 456);
   }
   ```
+
+#### まとめ
+
+- **使いどころ**: ポインタや参照の引数経由で結果値を書き戻し、戻り値で成否（`bool` やエラーコード）を返す関数。
+- **メリット**: C スタイルの Out 引数 API をそのままテストできる。
+- **トレードオフ**: 引数インデックス `<N>` の指定がシグネチャ変更に弱い。
+- **対応コード**: [service_interface.h](../include/service_interface.h), [service_client.cpp](../src/service_client.cpp), [mock_service.h](../tests/mocks/mock_service.h), [test_behavior_01_out_args.cpp](../tests/test_behavior_01_out_args.cpp)
 
 ---
 

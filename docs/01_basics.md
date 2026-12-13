@@ -1,7 +1,7 @@
 # 基本編: 依存の差し替え方式（Seam-1〜4）とモックの振る舞い定義（Behavior-1〜3）
 
 gmock の基本パターンを、**「Seam: 依存の差し替え方式」** と **「Behavior: モックの振る舞い定義」** に分離してまとめています。  
-各パターンは **「概要（仕組み・トレードオフ）」** と **「実装例（プロダクションコード → モックの作成 → テストコード）」** の順で解説します。
+各パターンは **「実装例（プロダクションコード → モックの作成 → テストコード）」** と **「まとめ（使いどころ・トレードオフ）」** の順で解説します。
 
 ---
 
@@ -70,14 +70,6 @@ TEST(SuiteName, TestName) {
 ### Seam-1: 仮想関数 ＋ DI
 
 まず、もっとも基本的な使い方について解説します。
-
-#### 概要
-
-- **仕組み**: 依存先を純粋仮想関数の抽象基底クラスとして定義し、利用側へコンストラクタまたは関数引数で渡します（DI）。テスト時はその基底クラスを継承したヘッダオンリーモックを差し込みます。
-- **使いどころ**: 新規に作成する C++ コードの基本形。
-- **メリット**: テスト容易性が高い。ヘッダオンリーモックで完結するため Makefile の変更が不要。具象実装を `.cpp` に隠蔽できる。
-- **トレードオフ**: 基底クラスが増える。`virtual` 呼び出しコストと vtable が発生する。
-- **対応コード**: [service_interface.h](../include/service_interface.h), [service_client.h](../include/service_client.h), [mock_service.h](../tests/mocks/mock_service.h), [test_seam_01_virtual_di.cpp](../tests/test_seam_01_virtual_di.cpp)
 
 #### 実装例
 
@@ -243,19 +235,18 @@ class MockService : public IService {
 >
 > gmock を使えば、偽クラスの定義は `MOCK_METHOD` の 1 行だけで済み、戻り値や呼び出し検証を各テスト関数内に `EXPECT_CALL` で簡潔に書けます。
 
+#### まとめ
+
+- **使いどころ**: 新規に作成する C++ コードの基本形。
+- **メリット**: テスト容易性が高い。ヘッダオンリーモックで完結するため Makefile の変更が不要。具象実装を `.cpp` に隠蔽できる。
+- **トレードオフ**: 基底クラスが増える。`virtual` 呼び出しコストと vtable が発生する。
+- **対応コード**: [service_interface.h](../include/service_interface.h), [service_client.h](../include/service_client.h), [mock_service.h](../tests/mocks/mock_service.h), [test_seam_01_virtual_di.cpp](../tests/test_seam_01_virtual_di.cpp)
+
 ---
 
 ### Seam-2: テンプレート ＋ DI
 
 Seam-1 の `virtual` 呼び出しコストを避けたい場合のアプローチです。
-
-#### 概要
-
-- **仕組み**: 依存先の型をテンプレート引数（`ServiceT`）で受け取り、コンパイル時に具象型またはモック型へ解決します。テスト時は基底クラスを継承しないモッククラスを渡します。
-- **使いどころ**: 割り込み近傍や高頻度ループなど、`virtual` 呼び出しのオーバーヘッドを避けたい箇所。
-- **メリット**: 実行時コストゼロ（インライン展開可能）。基底クラスの継承が不要。Makefile の変更が不要。
-- **トレードオフ**: 実装をヘッダに書く必要があり、コンパイル時間・コードサイズが増えやすい。テンプレート由来のコンパイルエラーが読みにくくなる。
-- **対応コード**: [fast_client.h](../include/fast_client.h), [test_seam_02_template_di.cpp](../tests/test_seam_02_template_di.cpp)
 
 #### 実装例
 
@@ -263,7 +254,6 @@ Seam-1 の `virtual` 呼び出しコストを避けたい場合のアプロー�
 
 ここでは、関数テンプレート `ExecuteFast` と、そこに渡して使う具象クラス `FastServiceImpl` の 2 つを扱います。Seam-1 のような抽象基底クラスは存在しません。
 
-- `ExecuteFast`: `Compute(int)` メソッドを持つ任意の型 `ServiceT` の参照を受け取り、`service.Compute(x)` の結果を 2 倍にして返す関数テンプレートです。
 - `ExecuteFast`: 型パラメータ `ServiceT` の参照を受け取り、`service.Compute(x)` の結果を 2 倍にして返す関数テンプレートです。`ServiceT` には `Compute(int)` メソッドを持つ任意の型を指定できます。
 
   ```cpp
@@ -345,19 +335,18 @@ TEST(Seam02TemplateDI, DoublesComputedValueWithoutVirtualOverhead) {
 > FastClient<MockFastService> client(mock_service);
 > ```
 
+#### まとめ
+
+- **使いどころ**: 割り込み近傍や高頻度ループなど、`virtual` 呼び出しのオーバーヘッドを避けたい箇所。
+- **メリット**: 実行時コストゼロ（インライン展開可能）。基底クラスの継承が不要。Makefile の変更が不要。
+- **トレードオフ**: 実装をヘッダに書く必要があり、コンパイル時間・コードサイズが増えやすい。テンプレート由来のコンパイルエラーが読みにくくなる。
+- **対応コード**: [fast_client.h](../include/fast_client.h), [test_seam_02_template_di.cpp](../tests/test_seam_02_template_di.cpp)
+
 ---
 
 ### Seam-3: 薄いラッパークラス化
 
 変更不可の既存 C グローバル関数（HAL や OS API など）を、Seam-1 と同じ仮想関数 ＋ DI の形へ持ち込むアプローチです。
-
-#### 概要
-
-- **仕組み**: 変更不可の既存 C グローバル関数を 1 行呼ぶだけの基底クラス（`ILegacyApi`）とプロダクション実装（`RealLegacyApi`）を挟み、利用側は Seam-1 と同じく DI で受け取ります。`RealLegacyApi` 自体はロジックを持たない 1 行委譲のため単体テスト対象外とし、利用側をモックでテストします。
-- **使いどころ**: 既存 C グローバル関数（HAL、ドライバ API、OS システムコール等）を Seam-1 と同じ流儀でモック化したいとき。
-- **メリット**: Makefile を触らず通常テストに統合できる。同一テストバイナリ内で本物の C 関数とモックを混在できる。
-- **トレードオフ**: C 関数を 1 行呼ぶだけのラッパークラスが増える。呼び出し元のプロダクションコードを DI 構造へ変更する必要がある。
-- **対応コード**: [legacy_c_api.h](../include/legacy_c_api.h), [legacy_wrapper.h](../include/legacy_wrapper.h), [mock_legacy_api.h](../tests/mocks/mock_legacy_api.h), [test_seam_03_thin_wrapper.cpp](../tests/test_seam_03_thin_wrapper.cpp)
 
 #### 実装例
 
@@ -454,25 +443,18 @@ TEST(Seam03ThinWrapper, ScalesValueReturnedByWrappedCApi) {
 }
 ```
 
+#### まとめ
+
+- **使いどころ**: 既存 C グローバル関数（HAL、ドライバ API、OS システムコール等）を Seam-1 と同じ流儀でモック化したいとき。
+- **メリット**: Makefile を触らず通常テストに統合できる。同一テストバイナリ内で本物の C 関数とモックを混在できる。
+- **トレードオフ**: C 関数を 1 行呼ぶだけのラッパークラスが増える。呼び出し元のプロダクションコードを DI 構造へ変更する必要がある。
+- **対応コード**: [legacy_c_api.h](../include/legacy_c_api.h), [legacy_wrapper.h](../include/legacy_wrapper.h), [mock_legacy_api.h](../tests/mocks/mock_legacy_api.h), [test_seam_03_thin_wrapper.cpp](../tests/test_seam_03_thin_wrapper.cpp)
+
 ---
 
 ### Seam-4: リンク時すり替え（Link Seam）
 
 プロダクションコードに一切手を加えず、リンクするオブジェクトファイル（`.o`）を差し替えることで依存先を切り替えるアプローチです。
-
-#### 概要
-
-- **仕組み**: プロダクション側の C 関数（`src/legacy_c_api.cpp`）と同じシンボル名の `extern "C"` 関数を偽 `.cpp` に定義し、Makefile 側でプロダクションの `.o` を `filter-out` で除外して偽 `.o` をリンクします。偽関数はグローバルポインタ経由で gmock に処理を委譲し、テストフィクスチャの `SetUp()` / `TearDown()` でポインタを設定・リセットします。
-- **使いどころ**:
-  - HAL・ドライバ・外部 SDK などの下位 C レイヤーを、テスト環境全体で一律に偽物へ差し替えたいとき
-  - レガシーコードに 1 行も手を加えず、リファクタリング前の安全網（特性テスト）を先に張りたいとき
-  - プロダクションバイナリに `virtual` や DI 用のポインタを一切残したくないとき
-- **メリット**: プロダクションコード変更ゼロ。実行時コストゼロ。下位レイヤーをプロジェクト一律で 1 箇所だけ差し替える構成なら Makefile の変更も最小限で済む。
-- **トレードオフ**:
-  - **テスト単位で個別の `.o` を差し替え始めると Makefile が破綻する**（組み合わせごとに別バイナリが必要になるため、使う場合はレイヤー単位の一律差し替えに限定する）。
-  - C 関数からモックへ橋渡しするグローバルポインタ（`g_active_mock`）が必要になり、`TearDown()` でのリセット漏れや並列テストで壊れやすい。
-  - 同一テストバイナリ内で本物の C 関数と偽物を混在できない。
-- **対応コード**: [legacy_direct_user.h](../include/legacy_direct_user.h), [fake_legacy_c_api.h](../tests/link_seam/fake_legacy_c_api.h), [fake_legacy_c_api.cpp](../tests/link_seam/fake_legacy_c_api.cpp), [test_seam_04_link_seam.cpp](../tests/link_seam/test_seam_04_link_seam.cpp), [Makefile](../Makefile)
 
 #### 実装例
 
@@ -581,6 +563,19 @@ TEST_F(Seam04LinkSeamTest, ReplacesLegacyCFunctionAtLinkTime) {
     EXPECT_EQ(ReadLegacyWithOffset(2, 3), 80);
 }
 ```
+
+#### まとめ
+
+- **使いどころ**:
+  - HAL・ドライバ・外部 SDK などの下位 C レイヤーを、テスト環境全体で一律に偽物へ差し替えたいとき
+  - レガシーコードに 1 行も手を加えず、リファクタリング前の安全網（特性テスト）を先に張りたいとき
+  - プロダクションバイナリに `virtual` や DI 用のポインタを一切残したくないとき
+- **メリット**: プロダクションコード変更ゼロ。実行時コストゼロ。下位レイヤーをプロジェクト一律で 1 箇所だけ差し替える構成なら Makefile の変更も最小限で済む。
+- **トレードオフ**:
+  - **テスト単位で個別の `.o` を差し替え始めると Makefile が破綻する**（組み合わせごとに別バイナリが必要になるため、使う場合はレイヤー単位の一律差し替えに限定する）。
+  - C 関数からモックへ橋渡しするグローバルポインタ（`g_active_mock`）が必要になり、`TearDown()` でのリセット漏れや並列テストで壊れやすい。
+  - 同一テストバイナリ内で本物の C 関数と偽物を混在できない。
+- **対応コード**: [legacy_direct_user.h](../include/legacy_direct_user.h), [fake_legacy_c_api.h](../tests/link_seam/fake_legacy_c_api.h), [fake_legacy_c_api.cpp](../tests/link_seam/fake_legacy_c_api.cpp), [test_seam_04_link_seam.cpp](../tests/link_seam/test_seam_04_link_seam.cpp), [Makefile](../Makefile)
 
 ---
 

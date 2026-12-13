@@ -727,31 +727,32 @@ class MockService : public IService {
 
 ### Behavior-2: `NiceMock` / `StrictMock`
 
-#### 概要
-
-- **仕組み**: モッククラスを `NiceMock<T>` または `StrictMock<T>` でラップすることで、`EXPECT_CALL` が設定されていないメソッドが呼ばれたときの挙動を切り替えます。
-
-| ラッパー | `EXPECT_CALL` のない呼び出しへの挙動 | 使いどころ |
-| :--- | :--- | :--- |
-| `NiceMock<T>` | 警告を出さず無視（デフォルト値を返す） | 通常の単体テスト（関心事だけに `EXPECT_CALL` を書きたい場合） |
-| 素の `T` (NaggyMock) | 標準出力に `Uninteresting mock function call` 警告を出す | デフォルト |
-| `StrictMock<T>` | 即座にテスト失敗とする | 意図しない副作用（ハードウェア制御コマンド送信など）を絶対に許さない箇所 |
-
-- **使いどころ**: テストの関心外である初期化関数やログ出力などの呼び出し警告を制御したいとき。
-- **トレードオフ**: `NiceMock` はノイズが減る代わりに想定外の呼び出しを見逃しやすい。`StrictMock` は意図しない副作用を確実に検知できる代わりに、内部手順のわずかな変更でテストが壊れやすい。
-- **対応コード**: [test_behavior_02_nice_strict_mock.cpp](../tests/test_behavior_02_nice_strict_mock.cpp)
+`EXPECT_CALL` を設定していないモックメソッドが呼ばれたときの挙動（警告の抑制・テスト失敗扱い）を制御するパターンです。
 
 #### 実装例
 
 ##### 1. プロダクションコード
 
-Seam-1 と同じ `ServiceClient::RunBasic(int x)` を使います。初回呼び出し時は内部で `Init()` と `Compute(x)` の 2 つが呼ばれます。
+ここでは `Seam-1` と同じ `ServiceClient::RunBasic(int x)` をテスト対象とします。初回呼び出し時は内部で `Init()` と `Compute(x)` の 2 つが呼ばれます。
+
+```cpp
+// src/service_client.cpp（Seam-1 より再掲）
+int ServiceClient::RunBasic(int x) {
+    if (!initialized_) {
+        service_.Init();
+        initialized_ = true;
+    }
+    return service_.Compute(x);
+}
+```
 
 ##### 2. テストコード
 
-同じ `client.RunBasic(10)` の呼び出しでも、モックのラップ方法によって書き方が変わります。
+素の `MockService`（デフォルトの NaggyMock）で `Init()` の `EXPECT_CALL` を省くと、テスト自体は通るものの標準出力に `Uninteresting mock function call` 警告が出力されます。`NiceMock` / `StrictMock` でラップすると、この挙動を切り替えられます。
 
-- `NiceMock<MockService>` の場合: `Init()` への `EXPECT_CALL` を書かなくても警告が出ず、関心事である `Compute(10)` だけを記述できます。
+- `NiceMock<MockService>` を使う場合:
+
+  テストの関心事である `Compute(10)` だけを検証したいケースです。`NiceMock` でラップすることで、`Init()` の `EXPECT_CALL` を書かなくても警告が出ずに無視されます（戻り値があるメソッドが無視された場合は、型のデフォルト値 — `int` なら `0`、`bool` なら `false`、ポインタなら `nullptr` 等 — が返ります）。
 
   ```cpp
   // tests/test_behavior_02_nice_strict_mock.cpp
@@ -759,13 +760,16 @@ Seam-1 と同じ `ServiceClient::RunBasic(int x)` を使います。初回呼び
       NiceMock<MockService> mock_service;
       ServiceClient client(mock_service);
 
+      // EXPECT_CALL(mock_service, Init()).Times(1);  // これを書かなくても警告が出ずに無視される。
       EXPECT_CALL(mock_service, Compute(10)).WillOnce(Return(99));
 
       EXPECT_EQ(client.RunBasic(10), 99);
   }
   ```
 
-- `StrictMock<MockService>` の場合: 呼ばれるすべてのメソッドを明示する必要があるため、`Init()` への `EXPECT_CALL` を省くとテスト失敗になります。
+- `StrictMock<MockService>` を使う場合:
+
+  期待した以外のメソッド呼び出しを一切許さないケースです。`StrictMock` では `EXPECT_CALL` のない呼び出しが発生した時点で即座にテスト失敗となるため、内部で呼ばれる `Init()` も明示的に記述する必要があります。
 
   ```cpp
   // tests/test_behavior_02_nice_strict_mock.cpp
@@ -773,12 +777,24 @@ Seam-1 と同じ `ServiceClient::RunBasic(int x)` を使います。初回呼び
       StrictMock<MockService> mock_service;
       ServiceClient client(mock_service);
 
-      EXPECT_CALL(mock_service, Init()).Times(1);  // これを書かないと失敗する
+      EXPECT_CALL(mock_service, Init()).Times(1);  // これを書かないとテスト失敗になる
       EXPECT_CALL(mock_service, Compute(10)).WillOnce(Return(99));
 
       EXPECT_EQ(client.RunBasic(10), 99);
   }
   ```
+
+#### まとめ
+
+| ラッパー | `EXPECT_CALL` のない呼び出しへの挙動 | 使いどころ |
+| :--- | :--- | :--- |
+| `NiceMock<T>` | 警告を出さず無視（型のデフォルト値を返す） | 通常の単体テスト（関心事だけに `EXPECT_CALL` を書きたい場合） |
+| 素の `T` (NaggyMock) | 標準出力に `Uninteresting mock function call` 警告を出す | デフォルト |
+| `StrictMock<T>` | 即座にテスト失敗とする | 意図しない副作用（ハードウェア制御コマンド送信など）を絶対に許さない箇所 |
+
+- **使いどころ**: テストの関心外である初期化関数やログ出力などの呼び出し警告を制御したいとき、または予期しない呼び出しを厳格に検出したいとき。
+- **トレードオフ**: `NiceMock` はノイズが減る代わりに想定外の呼び出しを見逃しやすい。`StrictMock` は意図しない副作用を確実に検知できる代わりに、内部手順のわずかな変更でテストが壊れやすい。
+- **対応コード**: [service_client.cpp](../src/service_client.cpp), [test_behavior_02_nice_strict_mock.cpp](../tests/test_behavior_02_nice_strict_mock.cpp)
 
 ---
 
